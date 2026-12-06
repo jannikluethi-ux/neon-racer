@@ -14,6 +14,7 @@ import { VEHICLES, vehicleById } from "./vehicle-def";
 
 export type Quality = "low" | "medium" | "high";
 export type TouchMode = "auto" | "on" | "off";
+export type SteerStyle = "zones" | "wheel";
 export type AiDifficulty = "easy" | "normal" | "hard";
 
 export type TrackRecord = {
@@ -32,6 +33,8 @@ export type SaveSettings = {
   volume: number;
   steerSens: number;
   touch: TouchMode;
+  /** Invisible left/right zones, or the on-screen steering wheel. */
+  steerStyle: SteerStyle;
   autoAccelerate: boolean;
   difficulty: AiDifficulty;
 };
@@ -79,6 +82,7 @@ export const defaultSave: SaveData = {
     volume: 0.8,
     steerSens: 1,
     touch: "auto",
+    steerStyle: "zones",
     autoAccelerate: false,
     difficulty: "normal",
   },
@@ -240,6 +244,7 @@ function cleanSettings(value: unknown, fallback: SaveSettings): SaveSettings {
   const row = value && typeof value === "object" ? (value as Partial<SaveSettings>) : {};
   const quality: Quality = row.quality === "low" || row.quality === "high" || row.quality === "medium" ? row.quality : fallback.quality;
   const touch: TouchMode = row.touch === "on" || row.touch === "off" || row.touch === "auto" ? row.touch : fallback.touch;
+  const steerStyle: SteerStyle = row.steerStyle === "wheel" ? "wheel" : "zones";
   const difficulty: AiDifficulty =
     row.difficulty === "easy" || row.difficulty === "hard" || row.difficulty === "normal" ? row.difficulty : fallback.difficulty;
   return {
@@ -247,6 +252,7 @@ function cleanSettings(value: unknown, fallback: SaveSettings): SaveSettings {
     volume: typeof row.volume === "number" ? Math.min(1, Math.max(0, row.volume)) : fallback.volume,
     steerSens: typeof row.steerSens === "number" ? Math.min(1.4, Math.max(0.6, row.steerSens)) : fallback.steerSens,
     touch,
+    steerStyle,
     autoAccelerate: typeof row.autoAccelerate === "boolean" ? row.autoAccelerate : fallback.autoAccelerate,
     difficulty,
   };

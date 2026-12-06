@@ -23,15 +23,27 @@ import { applyContact, driftStateLabel } from "./vehicle";
 import { sampleAt } from "./track";
 import { wheelLayout } from "./car-model";
 import { kerbWeightProfile } from "./kerb";
-import { applySceneryQuality, buildScene, disposeBundle, drawMinimap, syncCar, type CarPaint, type CarVis } from "./visuals";
+import {
+  applySceneryQuality,
+  buildScene,
+  disposeBundle,
+  drawMinimap,
+  setBodyDetail,
+  syncCar,
+  type CarPaint,
+  type CarVis,
+} from "./visuals";
+import { carAssetReport, preloadCarModels } from "./car-assets";
 import { buildEnvironment, type BuiltEnvironment } from "./environment";
+import { createShowroom, type Showroom } from "./showroom";
+import { createCompareScene, type CompareHandle } from "./compare-scene";
 import { themeFor } from "./track-def";
+import { chasePose, nextDriveBlend } from "./chase-camera";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
-/** One tuning point for the chase camera's trailing distance. */
-const CHASE_CAMERA_DISTANCE = 4.4;
+/** Keep the chase camera on the racing surface when the car rides an edge. */
 const CHASE_CAMERA_BARRIER_MARGIN = 0.8;
 
 function copyPose(into: CarVis, car: CarState): void {
@@ -127,7 +139,52 @@ function rankedResults(rank: readonly CarState[]): ResultRow[] {
   }));
 }
 
-export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement | null): () => void {
+export function startGame(
+  canvas: HTMLCanvasElement,
+  minimap: HTMLCanvasElement | null,
+): () => void {
+  let dead = false;
+  let release: () => void = () => {
+    dead = true;
+  };
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+  } catch {
+    window.dispatchEvent(
+      new CustomEvent("game-fallback", { detail: "WebGL context could not be created." }),
+    );
+    return () => {};
+  }
+  void preloadCarModels(renderer)
+    .catch((err: unknown) => {
+      console.warn("Real car models did not load. The built-in bodies stay on screen.", err);
+    })
+    .then(() => {
+      if (dead) {
+        renderer.dispose();
+        return;
+      }
+      try {
+        release = mountGame(canvas, minimap, renderer);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Failed to initialize engine.";
+        window.dispatchEvent(new CustomEvent("game-fallback", { detail: message }));
+      }
+    });
+  return () => release();
+}
+
+function mountGame(
+  canvas: HTMLCanvasElement,
+  minimap: HTMLCanvasElement | null,
+  renderer: THREE.WebGLRenderer,
+): () => void {
   const params = new URLSearchParams(window.location.search);
   const qa = import.meta.env.DEV && params.get("qa") === "1";
   const sim = createSim(qa);
@@ -137,19 +194,12 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
   let shownKey = `${sim.track.id}:${sim.cars[0]!.vehicleId}`;
   const audio = new AudioDirector();
 
-  let renderer: THREE.WebGLRenderer;
   /** Dev-only QA camera: park the view on one car and optionally hold time. */
   let inspect: InspectSpec | null = null;
   let soloCarIndex: number | null = null;
   let forceDressingVisibleForQa = false;
   /** Copy the live pose into the interpolator after a QA teleport. */
   let snapPose = false;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
-  } catch {
-    window.dispatchEvent(new CustomEvent("game-fallback", { detail: "WebGL context could not be created." }));
-    return () => {};
-  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
@@ -176,6 +226,11 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
   bindEnv(raceBundle.scene);
   bindEnv(padBundle.scene);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.2, 2800);
+  let showroom: Showroom | null = null;
+  const compare: CompareHandle | null =
+    import.meta.env.DEV && new URLSearchParams(window.location.search).get("compare") === "1"
+      ? createCompareScene(renderer)
+      : null;
   const composer = new EffectComposer(renderer);
   const renderPass = new RenderPass(bundle.scene, camera);
   const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.48, 0.52, 0.78);
@@ -223,8 +278,12 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
     composer.setSize(w, h);
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
+    showroom?.setSize(w, h);
     const fog = bundle.scene.fog as THREE.FogExp2;
-    const baseFog = typeof bundle.scene.userData.fogDensity === "number" ? bundle.scene.userData.fogDensity : 0.0042;
+    const baseFog =
+      typeof bundle.scene.userData.fogDensity === "number"
+        ? bundle.scene.userData.fogDensity
+        : 0.0042;
     if (fog) fog.density = q === "low" ? baseFog * 1.4 : q === "high" ? baseFog * 0.72 : baseFog;
     bundle.scene.environmentIntensity = q === "low" ? 0.45 : q === "high" ? 1.05 : 0.78;
     // Keep the bloom cinematic rather than bleaching the neon city. Mobile
@@ -238,9 +297,10 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
     bloomPass.threshold = 1.02;
     applySceneryQuality(bundle, q, forceDressingVisibleForQa);
     const lamp = q === "low" ? 0 : q === "high" ? 6.2 : 3.3;
-    for (const view of bundle.cars) {
+    for (const view of [...raceBundle.cars, ...padBundle.cars]) {
       view.headLight.intensity = lamp;
       view.headLight.visible = lamp > 0;
+      setBodyDetail(view, q);
     }
   };
 
@@ -337,7 +397,16 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
           }
         }
         const half = samples[0] ? samples[0].width * 0.5 : 8;
-        return { crest, uphill, downhill, transition, kerb, kerbGradient, half, length: sim.track.length };
+        return {
+          crest,
+          uphill,
+          downhill,
+          transition,
+          kerb,
+          kerbGradient,
+          half,
+          length: sim.track.length,
+        };
       },
       trackAt: (arc: number) => {
         const sample = sampleAt(sim.track, arc);
@@ -351,6 +420,8 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
         forceDressingVisibleForQa = visible;
         bundle.dressing.visible = visible;
       },
+      /** Dev-only: triangle counts for the imported bodies. */
+      modelStats: () => carAssetReport(),
       renderStats: () => {
         const sceneGeometries = new Set<THREE.BufferGeometry>();
         const sceneTextures = new Set<THREE.Texture>();
@@ -376,6 +447,8 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
           sceneTextures: sceneTextures.size,
         };
       },
+      /** Dev-only screen boxes of the garage cars for the layout check. */
+      showroomBoxes: () => showroom?.carBoxes() ?? [],
       /** Dev-only read of the current player telemetry for gameplay smoke tests. */
       getTelemetry: () => useGame.getState().telemetry,
     };
@@ -402,6 +475,8 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
   let lookY = sim.cars[0]!.y + 1;
   let lookZ = sim.cars[0]!.z;
   let shake = 0;
+  /** 0 on the grid, easing toward 1 once the car is up to speed. */
+  let driveBlend = 0;
   let raf = 0;
   let dead = false;
   let lastQuality: "low" | "medium" | "high" = useGame.getState().quality;
@@ -424,7 +499,8 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
   const shown: CarVis[] = prevPose.map((pose) => ({ ...pose }));
 
   const reduced =
-    typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const gapList = (rank: readonly CarState[]): GapRow[] => {
     let best = 1e9;
@@ -594,6 +670,10 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
   const loop = (stamp: number) => {
     if (dead) return;
     raf = requestAnimationFrame(loop);
+    if (compare) {
+      compare.render();
+      return;
+    }
     clock.update(stamp);
     const frameDt = Math.min(0.05, clock.getDelta());
     const now = clock.getElapsed();
@@ -603,7 +683,10 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
     // held button only toggles once).
     if (
       gamepadPausePressed() &&
-      (sim.phase === "grid" || sim.phase === "countdown" || sim.phase === "racing" || sim.phase === "finishing")
+      (sim.phase === "grid" ||
+        sim.phase === "countdown" ||
+        sim.phase === "racing" ||
+        sim.phase === "finishing")
     ) {
       useGame.getState().togglePaused();
     }
@@ -617,13 +700,15 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       seenStart = store.startNonce;
       sim.mode = store.course;
       const ctx = store.raceContext;
-      if (store.course === "race") syncSelection(ctx?.trackId ?? store.selectedTrack, ctx?.vehicleId ?? store.selectedVehicle);
+      if (store.course === "race")
+        syncSelection(ctx?.trackId ?? store.selectedTrack, ctx?.vehicleId ?? store.selectedVehicle);
       else applyLineup(sim, store.selectedVehicle);
       bundle = sim.mode === "pad" ? padBundle : raceBundle;
       renderPass.scene = bundle.scene;
       audio.unlock();
       startCountdown(sim);
       lastLabel = "";
+      driveBlend = 0;
       applyQuality();
     }
     if (store.restartNonce !== seenRestart) {
@@ -632,6 +717,7 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       audio.unlock();
       startCountdown(sim);
       lastLabel = "";
+      driveBlend = 0;
     }
     if (store.menuNonce !== seenMenu) {
       seenMenu = store.menuNonce;
@@ -803,8 +889,10 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       const boostN = player.boostBlend;
       const slideN = clamp(Math.abs(player.slipAngle) / 0.4, 0, 1);
       const brakeN = clamp(player.brakeVisual, 0, 1);
-      const dist = CHASE_CAMERA_DISTANCE;
-      const height = 1.82 + Math.min(0.72, speed * 0.012) - brakeN * 0.06;
+      driveBlend = nextDriveBlend(driveBlend, sim.phase, speed, frameDt);
+      const pose = chasePose({ blend: driveBlend, speed, accelN, brakeN, boostN, slideN });
+      const dist = pose.distance;
+      const height = pose.height;
       const rx = Math.cos(pyaw);
       const rz = -Math.sin(pyaw);
       desiredX = px - fx * dist + rx * latN * 0.42;
@@ -814,23 +902,27 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       // edge. Looking up the course at the same arc as the trailing camera
       // makes this correction follow bends and elevation changes smoothly.
       const cameraSample = sampleAt(courseOf(sim), player.arc - dist);
-      const cameraLat = (desiredX - cameraSample.x) * cameraSample.rx + (desiredZ - cameraSample.z) * cameraSample.rz;
-      const safeLat = clamp(cameraLat, -cameraSample.width * 0.5 + CHASE_CAMERA_BARRIER_MARGIN, cameraSample.width * 0.5 - CHASE_CAMERA_BARRIER_MARGIN);
+      const cameraLat =
+        (desiredX - cameraSample.x) * cameraSample.rx +
+        (desiredZ - cameraSample.z) * cameraSample.rz;
+      const safeLat = clamp(
+        cameraLat,
+        -cameraSample.width * 0.5 + CHASE_CAMERA_BARRIER_MARGIN,
+        cameraSample.width * 0.5 - CHASE_CAMERA_BARRIER_MARGIN,
+      );
       desiredX += (safeLat - cameraLat) * cameraSample.rx;
       desiredZ += (safeLat - cameraLat) * cameraSample.rz;
       desiredY = Math.max(desiredY, cameraSample.y + 1.72);
-      const ahead = 3.8 + Math.min(6.2, speed * 0.12);
+      const ahead = pose.lookAhead;
       targetLookX = px + fx * ahead + rx * latN * 0.7;
-      targetLookY = py + 1.15 - brakeN * 0.2 + Math.max(0, accelN) * 0.05;
+      targetLookY = py + pose.lookHeight;
       targetLookZ = pz + fz * ahead + rz * latN * 0.7;
-      fov =
-        60 +
-        Math.min(8, speed * 0.11) +
-        accelN * PRESENT.camAccelFov +
-        boostN * (PRESENT.camBoostFov + 1.2) +
-        slideN * 1.1;
+      fov = pose.fov;
       if (!reduced) {
-        shake = Math.max(shake, Math.abs(accelN) * PRESENT.camAccelShake + boostN * PRESENT.camBoostShake + slideN * 0.01);
+        shake = Math.max(
+          shake,
+          Math.abs(accelN) * PRESENT.camAccelShake + boostN * PRESENT.camBoostShake + slideN * 0.01,
+        );
       }
     }
 
@@ -850,8 +942,16 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       const a = pose.yaw + (inspect.angle ?? Math.PI);
       const d = inspect.dist ?? 9;
       camera.up.set(0, 1, 0);
-      camera.position.set(pose.x - Math.sin(a) * d, pose.y + (inspect.height ?? 2.2), pose.z - Math.cos(a) * d);
-      const focus = new THREE.Vector3(inspect.focusX ?? 0, inspect.look ?? 0.55, inspect.focusZ ?? 0);
+      camera.position.set(
+        pose.x - Math.sin(a) * d,
+        pose.y + (inspect.height ?? 2.2),
+        pose.z - Math.cos(a) * d,
+      );
+      const focus = new THREE.Vector3(
+        inspect.focusX ?? 0,
+        inspect.look ?? 0.55,
+        inspect.focusZ ?? 0,
+      );
       bundle.cars[idx]?.root.localToWorld(focus);
       camera.lookAt(focus);
       const wantFov = inspect.fov ?? 46;
@@ -860,18 +960,24 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
         camera.updateProjectionMatrix();
       }
     } else {
-    camera.position.set(camX + Math.sin(now * 23) * shake, camY + Math.cos(now * 19) * shake * 0.55, camZ);
-    const tilt =
-      sim.phase === "menu" || reduced ? 0 : player.steerVisual * -0.02 + clamp(player.latAccel / 14, -1, 1) * -0.08;
-    fwd.set(fx, 0, fz);
-    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
-    camera.up.set(0, 1, 0);
-    camera.up.applyAxisAngle(fwd.normalize(), tilt);
-    camera.lookAt(lookX, lookY, lookZ);
-    if (Math.abs(camera.fov - fov) > 0.05) {
-      camera.fov += (fov - camera.fov) * Math.min(1, frameDt * 4);
-      camera.updateProjectionMatrix();
-    }
+      camera.position.set(
+        camX + Math.sin(now * 23) * shake,
+        camY + Math.cos(now * 19) * shake * 0.55,
+        camZ,
+      );
+      const tilt =
+        sim.phase === "menu" || reduced
+          ? 0
+          : player.steerVisual * -0.02 + clamp(player.latAccel / 14, -1, 1) * -0.08;
+      fwd.set(fx, 0, fz);
+      if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+      camera.up.set(0, 1, 0);
+      camera.up.applyAxisAngle(fwd.normalize(), tilt);
+      camera.lookAt(lookX, lookY, lookZ);
+      if (Math.abs(camera.fov - fov) > 0.05) {
+        camera.fov += (fov - camera.fov) * Math.min(1, frameDt * 4);
+        camera.updateProjectionMatrix();
+      }
     }
 
     // Keep the shadow camera tight around the player so one 1024/2048 map
@@ -884,9 +990,22 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
       sun.target.updateMatrixWorld();
     }
 
-    renderPass.scene = bundle.scene;
+    const showMenu = sim.phase === "menu" && showroom != null;
+    if (showMenu && showroom) {
+      showroom.update({
+        dt: frameDt,
+        screen: store.screen,
+        vehicleId: store.selectedVehicle,
+        quality: q,
+        reduced,
+      });
+    }
+    const viewScene = showMenu && showroom ? showroom.scene : bundle.scene;
+    const viewCamera = showMenu && showroom ? showroom.camera : camera;
+    renderPass.scene = viewScene;
+    renderPass.camera = viewCamera;
     renderer.info.reset();
-    if (q !== "high") renderer.render(bundle.scene, camera);
+    if (q !== "high") renderer.render(viewScene, viewCamera);
     else composer.render();
 
     hudAcc += frameDt;
@@ -900,6 +1019,7 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
     }
   };
 
+  showroom = createShowroom(renderer);
   applyQuality();
   pushHud(true);
   raf = requestAnimationFrame(loop);
@@ -921,6 +1041,8 @@ export function startGame(canvas: HTMLCanvasElement, minimap: HTMLCanvasElement 
     disposeBundle(padBundle);
     raceEnv.dispose();
     padEnv.dispose();
+    showroom?.dispose();
+    compare?.dispose();
     composer.dispose();
     renderer.dispose();
   };

@@ -1,14 +1,32 @@
-import { cupById, CUPS, currentRound, ordinal, playerStanding, roundsOf, standings } from "@/game/championship";
+import {
+  cupById,
+  CUPS,
+  currentRound,
+  ordinal,
+  playerStanding,
+  roundsOf,
+  standings,
+} from "@/game/championship";
 import { dailyEvent } from "@/game/daily";
-import { carMedal, carRequirement, masteryFill, medalName, RACE_MARKS, trackRequirement } from "@/game/mastery";
 import { formatRaceTime } from "@/game/math";
-import { isTrackUnlocked, isVehicleUnlocked, SAVE_VERSION } from "@/game/save";
+import { isTrackUnlocked, SAVE_VERSION } from "@/game/save";
 import { useGame } from "@/game/store";
 import { AI_CARS } from "@/game/tuning";
-import { TRACKS, trackById } from "@/game/track-def";
-import { VEHICLES, vehicleById } from "@/game/vehicle-def";
-import { measureVehicle, type VehicleStats } from "@/game/vehicle-stats";
-import { CarStage, TrackStage } from "@/components/previews";
+import { trackById } from "@/game/track-def";
+import { vehicleById } from "@/game/vehicle-def";
+import {
+  CalendarDays,
+  CarFront,
+  CircleHelp,
+  Flag,
+  Gauge,
+  Map,
+  Settings,
+  Trophy,
+  UserRound,
+} from "lucide-react";
+
+export { CarSelect, TrackSelect } from "@/components/showroom-picker";
 
 function snapshot() {
   const s = useGame.getState();
@@ -28,6 +46,7 @@ function snapshot() {
       volume: s.volume,
       steerSens: s.steerSens,
       touch: s.touch,
+      steerStyle: s.steerStyle,
       autoAccelerate: s.autoAccelerate,
       difficulty: s.difficulty,
     },
@@ -45,52 +64,55 @@ export function TitleScreen({ onShowHowTo }: { onShowHowTo: () => void }) {
   const dailyTrack = trackById(daily.trackId);
   const dailyCar = vehicleById(daily.vehicleId);
   return (
-    <section className="glass menu-card">
-      <p className="eyebrow">Night circuit</p>
-      <h1>NEON RACER</h1>
-      <p className="lede">
-        {vehicle.name} on {track.name}. {track.blurb}
+    <section className="glass menu-card title-card">
+      <header className="title-brand">
+        <p className="eyebrow">Night circuit</p>
+        <h1>NEON RACER</h1>
+      </header>
+      <p className="lede title-lede">
+        {vehicle.name} · {track.name}. {track.blurb}
       </p>
-      <div className="stack">
-        <button type="button" className="btn btn-primary" onClick={() => open("cars", "race")}>
-          Race
-        </button>
+      <button
+        type="button"
+        className="btn btn-primary title-race"
+        onClick={() => open("cars", "race")}
+      >
+        <Flag size={18} /> Race
+      </button>
+      <div className="title-pair">
         <button type="button" className="btn" onClick={() => useGame.getState().beginDailyRace()}>
-          Daily run
+          <CalendarDays size={16} /> Daily
         </button>
         <button type="button" className="btn" onClick={() => open("cup", "cup")}>
-          Championship
-        </button>
-        <button type="button" className="btn" onClick={() => open("cars", "browse")}>
-          Cars
-        </button>
-        <button type="button" className="btn" onClick={() => open("tracks", "browse")}>
-          Tracks
-        </button>
-        <button type="button" className="btn" onClick={() => open("profile", "browse")}>
-          Profile
-        </button>
-        <button type="button" className="btn" onClick={() => open("settings", "browse")}>
-          Settings
-        </button>
-        <button type="button" className="btn" onClick={onShowHowTo}>
-          How to play
-        </button>
-        <button type="button" className="btn" onClick={() => useGame.getState().requestPad()}>
-          Handling pad
+          <Trophy size={16} /> Cup
         </button>
       </div>
-      <div className="daily-card">
-        <div className="daily-head">
-          <span className="eyebrow">Daily event · {daily.label}</span>
-          <span className="daily-dot" aria-hidden />
-        </div>
-        <strong>{dailyCar.name} / {dailyTrack.name}</strong>
-        <small>One fresh combo each day. Beat your own line and chase a new medal.</small>
-      </div>
+      <nav className="title-nav" aria-label="Menu">
+        <button type="button" className="nav-tile" onClick={() => open("cars", "browse")}>
+          <CarFront size={18} /> Cars
+        </button>
+        <button type="button" className="nav-tile" onClick={() => open("tracks", "browse")}>
+          <Map size={18} /> Tracks
+        </button>
+        <button type="button" className="nav-tile" onClick={() => open("profile", "browse")}>
+          <UserRound size={18} /> Profile
+        </button>
+        <button type="button" className="nav-tile" onClick={() => open("settings", "browse")}>
+          <Settings size={18} /> Settings
+        </button>
+        <button type="button" className="nav-tile" onClick={onShowHowTo}>
+          <CircleHelp size={18} /> How to
+        </button>
+        <button type="button" className="nav-tile" onClick={() => useGame.getState().requestPad()}>
+          <Gauge size={18} /> Pad
+        </button>
+      </nav>
       <p className="best-line">
         {row?.bestRace != null ? `Best race ${formatRaceTime(row.bestRace)}` : "No race time yet"}
         {row?.bestLap != null ? ` · lap ${formatRaceTime(row.bestLap)}` : ""}
+      </p>
+      <p className="daily-line">
+        Daily · {daily.label} · {dailyCar.name} / {dailyTrack.name}
       </p>
       <ul className="key-hints">
         <li>W gas</li>
@@ -99,199 +121,6 @@ export function TitleScreen({ onShowHowTo }: { onShowHowTo: () => void }) {
         <li>Shift / B / N nitro</li>
         <li>Space handbrake</li>
       </ul>
-    </section>
-  );
-}
-
-const LENGTHS: Record<string, string> = {
-  apex: "2.8 km",
-  nightfall: "1.2 km",
-  velocity: "3.4 km",
-  overdrive: "2.5 km",
-};
-
-const PLACES: Record<string, string> = {
-  apex: "City circuit",
-  nightfall: "Elevated industrial",
-  velocity: "Coast highway",
-  overdrive: "Reactor complex",
-};
-
-export function CarSelect() {
-  const selected = useGame((s) => s.selectedVehicle);
-  const flow = useGame((s) => s.flow);
-  const unlocked = useGame((s) => s.unlockedVehicles);
-  const unlockAll = useGame((s) => s.unlockAll);
-  const pick = useGame((s) => s.selectVehicle);
-  const open = useGame((s) => s.openScreen);
-  const save = snapshot();
-  const mastery = useGame((s) => s.carMastery);
-  return (
-    <section className="studio">
-      <div className="studio-head">
-        <div>
-          <p className="eyebrow">Garage</p>
-          <h2>Choose a car</h2>
-        </div>
-      </div>
-      <div className="card-grid">
-        {VEHICLES.map((def) => {
-          const openCar = isVehicleUnlocked(def.id, { ...save, unlockedVehicles: unlocked }, unlockAll);
-          const on = selected === def.id;
-          const stats: VehicleStats = measureVehicle(def);
-          const row = mastery[def.id];
-          const recognition = carMedal(row);
-          const rule = openCar ? null : carRequirement(def.id, { ...save, unlockedVehicles: unlocked, carMastery: mastery });
-          return (
-            <button
-              key={def.id}
-              type="button"
-              className="garage-card"
-              aria-pressed={on}
-              disabled={!openCar}
-              onClick={() => pick(def.id)}
-            >
-              <CarStage def={def} />
-              <span className="card-copy">
-                <strong>{def.name}</strong>
-                {on ? <em>Selected</em> : null}
-                <small>{def.description}</small>
-                <span className="stat-row">
-                  <span>{stats.launch.toFixed(1)} launch</span>
-                  <span>{Math.round(stats.topKmh)} km/h</span>
-                  <span>{stats.grip.toFixed(1)} grip</span>
-                  <span>{stats.brake.toFixed(1)} brake</span>
-                  <span>{stats.nitro.toFixed(2)}× nitro</span>
-                </span>
-                {rule ? (
-                  <small className="lock-note">
-                    Locked · {rule.requirement}
-                    <br />
-                    {rule.progress}
-                  </small>
-                ) : (
-                  <small>
-                    {medalName(recognition)} · {row?.wins ?? 0} wins
-                  </small>
-                )}
-                <span className="mastery-bar" aria-hidden>
-                  <i style={{ width: `${Math.round(masteryFill(recognition) * 100)}%` }} />
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="stack picker-actions">
-        {flow === "race" ? (
-          <button type="button" className="btn btn-primary" onClick={() => open("tracks", "race")}>
-            Next — track
-          </button>
-        ) : flow === "cup" ? (
-          <button type="button" className="btn btn-primary" onClick={() => open("cup-diff", "cup")}>
-            Next — difficulty
-          </button>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={() => open("title", "browse")}>
-            Done
-          </button>
-        )}
-        <button type="button" className="btn" onClick={() => open(flow === "cup" ? "cup" : "title", flow === "race" ? "browse" : flow)}>
-          Back
-        </button>
-      </div>
-    </section>
-  );
-}
-
-export function TrackSelect() {
-  const selected = useGame((s) => s.selectedTrack);
-  const carName = useGame((s) => vehicleById(s.selectedVehicle).name);
-  const flow = useGame((s) => s.flow);
-  const records = useGame((s) => s.records);
-  const unlocked = useGame((s) => s.unlockedTracks);
-  const unlockAll = useGame((s) => s.unlockAll);
-  const pick = useGame((s) => s.selectTrack);
-  const open = useGame((s) => s.openScreen);
-  const save = snapshot();
-  save.unlockedTracks = unlocked;
-  const mastery = useGame((s) => s.trackMastery);
-  return (
-    <section className="studio">
-      <div className="studio-head">
-        <div>
-          <p className="eyebrow">Circuits</p>
-          <h2>Choose a track</h2>
-        </div>
-        <p className="best-line">{carName}</p>
-      </div>
-      <div className="card-grid">
-        {TRACKS.map((def) => {
-          const openTrack = isTrackUnlocked(def.id, save, unlockAll);
-          const on = selected === def.id;
-          const row = records[def.id];
-          const learned = mastery[def.id];
-          const medal = learned?.medal ?? "none";
-          const rule = openTrack ? null : trackRequirement(def.id, save);
-          const mark = RACE_MARKS[def.id];
-          return (
-            <button
-              key={def.id}
-              type="button"
-              className="garage-card"
-              aria-pressed={on}
-              disabled={!openTrack}
-              onClick={() => pick(def.id)}
-            >
-              <TrackStage id={def.id} />
-              <span className="card-copy">
-                <strong>{def.name}</strong>
-                {on ? <em>Selected</em> : null}
-                <small>
-                  {PLACES[def.id] ?? def.difficulty} · {LENGTHS[def.id] ?? `${def.laps} laps`}
-                </small>
-                <small>{rule ? rule.requirement : def.blurb}</small>
-                {rule ? <small className="lock-note">{rule.progress}</small> : null}
-                <small>
-                  Best race {row?.bestRace != null ? formatRaceTime(row.bestRace) : "—"}
-                  {mark ? ` · gold ${formatRaceTime(mark.gold)}` : ""}
-                </small>
-                <span className="mastery-bar" aria-hidden>
-                  <i style={{ width: `${Math.round(masteryFill(medal) * 100)}%` }} />
-                </span>
-                <span className="stat-row">
-                  <span>{medalName(medal)}</span>
-                  <span>{def.laps} laps</span>
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="stack picker-actions">
-        {flow === "race" ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!isTrackUnlocked(selected, save, unlockAll)}
-            onClick={() => useGame.getState().beginRace()}
-          >
-            Start race
-          </button>
-        ) : null}
-        {flow === "race" ? (
-          <button type="button" className="btn" onClick={() => open("cars", "race")}>
-            Change car
-          </button>
-        ) : (
-          <button type="button" className="btn btn-primary" onClick={() => open("title", "browse")}>
-            Done
-          </button>
-        )}
-        <button type="button" className="btn" onClick={() => open("title", "browse")}>
-          Menu
-        </button>
-      </div>
     </section>
   );
 }
@@ -318,11 +147,15 @@ export function CupHome() {
     <section className="glass menu-card">
       <p className="eyebrow">Championships</p>
       <h1>NEON CUPS</h1>
-      <p className="lede">Same points. One car for the whole cup. Personal records stay separate.</p>
+      <p className="lede">
+        Same points. One car for the whole cup. Personal records stay separate.
+      </p>
       {active && activeDef ? (
         <p className="best-line">
           {activeDef.name} · round {cup.round + 1} / {roundsOf(cup).length}
-          {cup.results.length > 0 ? ` · ${ordinal(playerStanding(cup).place)} · ${playerStanding(cup).points} pts` : ""}
+          {cup.results.length > 0
+            ? ` · ${ordinal(playerStanding(cup).place)} · ${playerStanding(cup).points} pts`
+            : ""}
         </p>
       ) : null}
       {champion && activeDef ? (
@@ -388,7 +221,9 @@ export function CupDifficulty() {
     <section className="glass menu-card">
       <p className="eyebrow">{def.name}</p>
       <h2>Difficulty</h2>
-      <p className="lede">Locked once the cup starts. Rivals change how they drive, not how fast the car is.</p>
+      <p className="lede">
+        Locked once the cup starts. Rivals change how they drive, not how fast the car is.
+      </p>
       <div className="stack">
         {DIFFICULTIES.map((level) => (
           <button
@@ -418,7 +253,9 @@ export function CupDifficulty() {
 export function CupBrief() {
   const cup = useGame((s) => s.cup);
   const cupPick = useGame((s) => s.cupPick);
-  const vehicleId = useGame((s) => (s.cup && !s.cup.complete ? s.cup.vehicleId : s.selectedVehicle));
+  const vehicleId = useGame((s) =>
+    s.cup && !s.cup.complete ? s.cup.vehicleId : s.selectedVehicle,
+  );
   const difficulty = useGame((s) => (s.cup && !s.cup.complete ? s.cup.difficulty : s.difficulty));
   const open = useGame((s) => s.openScreen);
   const locked = cup != null && !cup.complete;
@@ -428,11 +265,16 @@ export function CupBrief() {
   const car = vehicleById(vehicleId);
   return (
     <section className="glass menu-card">
-      <p className="eyebrow">{locked && cup ? `Round ${cup.round + 1} / ${rounds.length}` : "Ready"}</p>
+      <p className="eyebrow">
+        {locked && cup ? `Round ${cup.round + 1} / ${rounds.length}` : "Ready"}
+      </p>
       <h2>{def.name.toUpperCase()}</h2>
       <ol className="cup-list">
         {rounds.map((item, index) => (
-          <li key={`${item.trackId}-${index}`} className={locked && cup && index === cup.round ? "cup-now" : undefined}>
+          <li
+            key={`${item.trackId}-${index}`}
+            className={locked && cup && index === cup.round ? "cup-now" : undefined}
+          >
             <span>Round {index + 1}</span>
             <strong>{item.title}</strong>
           </li>
@@ -441,9 +283,17 @@ export function CupBrief() {
       <p className="best-line">
         Car {car.name} · {difficulty} · {AI_CARS.map((ai) => ai.name).join(" · ")}
       </p>
-      {locked ? <p className="lede">Next up: {round.title}. The car stays {car.name} for the whole cup.</p> : null}
+      {locked ? (
+        <p className="lede">
+          Next up: {round.title}. The car stays {car.name} for the whole cup.
+        </p>
+      ) : null}
       <div className="stack">
-        <button type="button" className="btn btn-primary" onClick={() => useGame.getState().beginCupRound()}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => useGame.getState().beginCupRound()}
+        >
           {locked && cup.results.length > 0 ? `Race ${round.title}` : "Start"}
         </button>
         {locked ? null : (
@@ -457,7 +307,11 @@ export function CupBrief() {
           </button>
         )}
         {locked ? (
-          <button type="button" className="btn" onClick={() => useGame.getState().askConfirm("quit")}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => useGame.getState().askConfirm("quit")}
+          >
             Quit championship
           </button>
         ) : null}
@@ -475,9 +329,14 @@ export function CupConfirm() {
   const cupPick = useGame((s) => s.cupPick);
   if (!confirm) return null;
   const replace = confirm === "replace";
-  const name = (replace ? cupById(cupPick) : cup ? cupById(cup.id) : undefined)?.name ?? "Championship";
+  const name =
+    (replace ? cupById(cupPick) : cup ? cupById(cup.id) : undefined)?.name ?? "Championship";
   return (
-    <section className="glass results-card confirm-card" role="dialog" aria-labelledby="confirm-title">
+    <section
+      className="glass results-card confirm-card"
+      role="dialog"
+      aria-labelledby="confirm-title"
+    >
       <p className="eyebrow">{name}</p>
       <h2 id="confirm-title">{replace ? "New championship?" : "Quit championship?"}</h2>
       <p className="lede">

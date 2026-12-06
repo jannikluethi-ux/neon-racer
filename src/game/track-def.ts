@@ -82,8 +82,8 @@ export type TrackDefinition = {
 };
 
 export const APEX_THEME: TrackTheme = {
-  sky: 0x1c4870,
-  fog: 0x2a5274,
+  sky: 0x07091a,
+  fog: 0x243056,
   fogDensity: 0.0025,
   hemiSky: 0xa8bdd4,
   hemiGround: 0x1a222c,
@@ -119,8 +119,8 @@ export const APEX_THEME: TrackTheme = {
 };
 
 export const NIGHTFALL_THEME: TrackTheme = {
-  sky: 0x3a2218,
-  fog: 0x5a4034,
+  sky: 0x120804,
+  fog: 0x4a2c18,
   fogDensity: 0.0024,
   hemiSky: 0xe0b090,
   hemiGround: 0x3a2a22,
@@ -166,8 +166,8 @@ export const PAD_THEME: TrackTheme = {
 };
 
 export const VELOCITY_THEME: TrackTheme = {
-  sky: 0x123044,
-  fog: 0x1a4460,
+  sky: 0x061018,
+  fog: 0x163a58,
   fogDensity: 0.002,
   hemiSky: 0x8eb4d0,
   hemiGround: 0x102028,
@@ -203,8 +203,8 @@ export const VELOCITY_THEME: TrackTheme = {
 };
 
 export const OVERDRIVE_THEME: TrackTheme = {
-  sky: 0x4a2838,
-  fog: 0x5c3a48,
+  sky: 0x14060e,
+  fog: 0x4a2030,
   fogDensity: 0.0024,
   hemiSky: 0xc88898,
   hemiGround: 0x3a2830,
@@ -492,7 +492,7 @@ const NIGHTFALL_POINTS: ReadonlyArray<readonly [number, number, number]> = [
 export const APEX: TrackDefinition = {
   id: "apex",
   name: "APEX",
-  blurb: "Fast city straight into a hard brake, then flowing and technical corners.",
+  blurb: "Neon reach. Fast straight into a hard brake, then flowing corners.",
   difficulty: "Open",
   startsUnlocked: true,
   unlocks: ["nightfall"],
@@ -508,7 +508,7 @@ export const APEX: TrackDefinition = {
 export const NIGHTFALL: TrackDefinition = {
   id: "nightfall",
   name: "NIGHTFALL",
-  blurb: "Elevated deck, a climb, a tunnel, and a technical run into the hairpin.",
+  blurb: "Amber docks. Elevated deck, a tunnel, and a hairpin.",
   difficulty: "Technical",
   startsUnlocked: false,
   unlocks: [],
@@ -798,7 +798,7 @@ const OVERDRIVE_POINTS: ReadonlyArray<readonly [number, number, number]> = [
 export const VELOCITY: TrackDefinition = {
   id: "velocity",
   name: "VELOCITY",
-  blurb: "Coastal highway. Bridge straight, a fast sweeper, and one real stop.",
+  blurb: "Glass orbit. Bridge straight, a fast sweeper, and one real stop.",
   difficulty: "High-speed",
   startsUnlocked: false,
   unlocks: [],
@@ -816,7 +816,7 @@ export const VELOCITY: TrackDefinition = {
 export const OVERDRIVE: TrackDefinition = {
   id: "overdrive",
   name: "OVERDRIVE",
-  blurb: "Reactor complex. Linked hairpins, a crest, and short bursts between brakes.",
+  blurb: "Crimson core. Linked hairpins, a crest, and short bursts between brakes.",
   difficulty: "Technical",
   startsUnlocked: false,
   unlocks: [],

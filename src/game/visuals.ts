@@ -4,10 +4,12 @@ import type { Gate, Sample, Track } from "./track";
 import { sampleAt } from "./track";
 import { themeFor, type TrackTheme } from "./track-def";
 import { buildRoadSurfaces, type RoadSurfaces } from "./road-surface";
-import { bodyWidthAt, buildCarGeometry, type CarDims, type CarRole } from "./car-model";
+import { bodyWidthAt, buildCarGeometry, type CarDims, type CarGeometry, type CarRole } from "./car-model";
+import { hasRealCar, instantiateRealCar, isSharedAsset, type CarCorner } from "./car-assets";
 import { DECAL_CLEARANCE } from "./contact";
 import { vehicleById, vehicleRaceNumber } from "./vehicle-def";
 import { finishPaint } from "./vehicle-paint";
+import { useGame } from "./store";
 
 /** One wheel: steer pivot, spinning hub and the contact patch decal under it. */
 export type WheelRig = {
@@ -37,6 +39,8 @@ export type CarView = {
 	tailLight: THREE.PointLight;
 	boostLight: THREE.PointLight;
 	hero: boolean;
+	/** Imported body, when this car is a real model. Null on the procedural prototype. */
+	bodyLod: THREE.LOD | null;
 	/** Front/rear visual suspension travel (m, negative = droop). */
 	susp: [number, number];
 	suspVel: [number, number];
@@ -181,6 +185,19 @@ function numberTexture(role: string, vehicleId: string, accent: number): THREE.C
   }, 128, 80);
 }
 
+/** Opaque plate that fills its quad, used where a blank livery panel needs covering. */
+function filledNumberTexture(text: string): THREE.CanvasTexture {
+  return canvasTex((g, w, h) => {
+    g.fillStyle = "#07090d";
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "#f4fbff";
+    g.font = "900 118px Arial Narrow, Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, w / 2, h / 2 + 4);
+  }, 256, 168);
+}
+
 /** Sidewall banding, shoulder lettering stripe and tread blocks for the tire. */
 function tireTexture(): THREE.CanvasTexture {
   const tex = canvasTex((g, w, h) => {
@@ -292,9 +309,17 @@ function carbonWeave(): THREE.CanvasTexture {
 function roleMaterial(role: CarRole, look: { body: THREE.Color; accent: number; hero: boolean }): THREE.Material {
   switch (role) {
     case "paint":
-      // Metallic automotive paint: the body colour has to survive the env
-      // reflection, so metalness stays moderate and the clearcoat carries the
-      // shine instead of the base layer going mirror-silver.
+      // Metallic automotive paint. Low quality drops the clearcoat layer.
+      if (useGame.getState().quality === "low") {
+        return new THREE.MeshStandardMaterial({
+          color: look.body,
+          roughness: 0.46,
+          metalness: 0.32,
+          envMapIntensity: 0.35,
+          emissive: look.accent,
+          emissiveIntensity: 0.02,
+        });
+      }
       return new THREE.MeshPhysicalMaterial({
         color: look.body,
         roughness: 0.34,
@@ -318,15 +343,16 @@ function roleMaterial(role: CarRole, look: { body: THREE.Color; accent: number; 
     }
     case "glass":
       return new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(look.body).lerp(new THREE.Color(0x04060a), 0.86),
-        roughness: 0.06,
-        metalness: 0.15,
+        color: 0x101820,
+        roughness: 0.04,
+        metalness: 0.08,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.62,
         clearcoat: 1,
-        clearcoatRoughness: 0.05,
-        envMapIntensity: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.35,
         depthWrite: true,
+        side: THREE.DoubleSide,
       });
     case "dark":
       return new THREE.MeshStandardMaterial({ color: 0x0b0d11, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.5 });
@@ -361,7 +387,7 @@ function roleMaterial(role: CarRole, look: { body: THREE.Color; accent: number; 
   }
 }
 
-export function createCarView(color: number, vehicleId: string, rival = false): CarView {
+export function createCarView(color: number, vehicleId: string, rival = false, presentation = false): CarView {
   const def = vehicleById(vehicleId);
   const role = rival ? roleFromColor(color) : "player";
   // Rivals keep their own livery colour tinted over the factory paint, so the
@@ -392,61 +418,88 @@ export function createCarView(color: number, vehicleId: string, rival = false): 
     }
     return mat;
   };
-  const brakeMat = materialFor("tail") as THREE.MeshStandardMaterial;
-  const paint = materialFor("paint") as THREE.MeshPhysicalMaterial;
+  const real = hasRealCar(vehicleId)
+    ? instantiateRealCar(vehicleId, {
+        body: look.body,
+        accent: look.accent,
+        hero: look.hero,
+        quality: useGame.getState().quality,
+        presentation,
+      })
+    : null;
+  const brakeMat = real ? real.brake : (materialFor("tail") as THREE.MeshStandardMaterial);
+  const paint = real ? real.paint : (materialFor("paint") as THREE.MeshPhysicalMaterial);
 
-  for (const role of Object.keys(built.parts) as CarRole[]) {
-    const geo = built.parts[role];
-    if (!geo) continue;
-    const mesh = new THREE.Mesh(geo, materialFor(role));
-    mesh.name = role;
-    mesh.castShadow = role !== "well";
-    chassis.add(mesh);
+  if (real) {
+    chassis.add(real.lod);
+    disposeUnusedBody(built);
+  } else {
+    for (const role of Object.keys(built.parts) as CarRole[]) {
+      const geo = built.parts[role];
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, materialFor(role));
+      mesh.name = role;
+      mesh.castShadow = role !== "well";
+      chassis.add(mesh);
+    }
   }
 
   // Wheels: pivot (steer + suspension anchor) -> spin (rotation), with the
   // caliper on the pivot so it stays with the upright while the disc turns.
   const rigs: WheelRig[] = [];
-  const wheelMat = new THREE.MeshStandardMaterial({
-    color: 0x141519,
-    map: tireTexture(),
-    roughness: 0.94,
-    metalness: 0.0,
-    envMapIntensity: 0.35,
-  });
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: 0xc9d2da,
-    roughness: 0.3,
-    metalness: 0.9,
-    envMapIntensity: 1.0,
-  });
-  const discMat = new THREE.MeshStandardMaterial({
-    color: 0x8b9198,
-    map: discTexture(),
-    roughness: 0.38,
-    metalness: 0.9,
-    envMapIntensity: 1.0,
-  });
-  const caliperMat = new THREE.MeshStandardMaterial({
-    color: look.accent,
-    roughness: 0.34,
-    metalness: 0.5,
-    envMapIntensity: 0.9,
-  });
   const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false });
+  const wheelMat = real
+    ? null
+    : new THREE.MeshStandardMaterial({
+        color: 0x141519,
+        map: tireTexture(),
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.35,
+      });
+  const rimMat = real
+    ? null
+    : new THREE.MeshStandardMaterial({
+        color: 0xc9d2da,
+        roughness: 0.3,
+        metalness: 0.9,
+        envMapIntensity: 1.0,
+      });
+  const discMat = real
+    ? null
+    : new THREE.MeshStandardMaterial({
+        color: 0x8b9198,
+        map: discTexture(),
+        roughness: 0.38,
+        metalness: 0.9,
+        envMapIntensity: 1.0,
+      });
+  const caliperMat = real
+    ? null
+    : new THREE.MeshStandardMaterial({
+        color: look.accent,
+        roughness: 0.34,
+        metalness: 0.5,
+        envMapIntensity: 0.9,
+      });
   for (const spot of built.wheels) {
     const pivot = new THREE.Group();
     pivot.position.set(spot.x, spot.y, spot.z);
-    const spin = new THREE.Group();
-    const tire = new THREE.Mesh(spot.tire, wheelMat);
-    const rim = new THREE.Mesh(spot.rim, rimMat);
-    const disc = new THREE.Mesh(spot.disc, discMat);
-    tire.castShadow = true;
-    rim.castShadow = true;
-    spin.add(tire, rim, disc);
-    const caliper = new THREE.Mesh(spot.caliper, caliperMat);
-    caliper.castShadow = true;
-    pivot.add(spin, caliper);
+    const imported = real ? real.wheels[cornerOf(spot.x, spot.z)] : null;
+    const spin = imported ? imported.spin : new THREE.Group();
+    if (imported) {
+      pivot.add(spin, imported.upright);
+    } else {
+      const tire = new THREE.Mesh(spot.tire, wheelMat!);
+      const rim = new THREE.Mesh(spot.rim, rimMat!);
+      const disc = new THREE.Mesh(spot.disc, discMat!);
+      tire.castShadow = true;
+      rim.castShadow = true;
+      spin.add(tire, rim, disc);
+      const caliper = new THREE.Mesh(spot.caliper, caliperMat!);
+      caliper.castShadow = true;
+      pivot.add(spin, caliper);
+    }
     root.add(pivot);
     // Contact patch decal: stays flat on the road under this wheel.
     const blob = new THREE.Mesh(geos.contact, blobMat);
@@ -475,30 +528,65 @@ export function createCarView(color: number, vehicleId: string, rival = false): 
   glow.scale.set(0.01, 0.01, 0.01);
   glow.visible = false;
 
-  // Race number plates: rear panel plus one per door.
-  const numberMap = numberTexture(role, vehicleId, look.accent);
-  const numberMat = new THREE.MeshBasicMaterial({ map: numberMap, transparent: true, toneMapped: false });
+  // Race number plates: rear panel plus one per door. Vanta's plates are painted
+  // into the body, so a second set would sit on top of #04.
+  const vector = vehicleId === "vector" && real;
+  if (!(real && (vehicleId === "vanta" || vehicleId === "aegis" || vehicleId === "surge"))) {
+  const numberMap = vector ? filledNumberTexture(raceNumberFor(role, vehicleId)) : numberTexture(role, vehicleId, look.accent);
+  const numberMat = new THREE.MeshBasicMaterial({
+    map: numberMap,
+    transparent: !vector,
+    toneMapped: false,
+    depthWrite: false,
+  });
+  numberMat.polygonOffset = true;
+  numberMat.polygonOffsetFactor = -1;
+  numberMat.polygonOffsetUnits = -2;
   const plateH = 0.39 * dims.numberScale;
-  const rearNumber = new THREE.Mesh(new THREE.PlaneGeometry(plateH * 1.6, plateH), numberMat);
-  rearNumber.position.set(0, dims.plateY, dims.tailZ - 0.03);
+  const rearNumber = new THREE.Mesh(
+    new THREE.PlaneGeometry(vector ? 0.72 : plateH * 1.6, vector ? 0.42 : plateH),
+    numberMat,
+  );
+  const sideZ = vector ? real.bounds.max.z * 0.16 : real ? (real.bounds.max.z + real.bounds.min.z) * 0.08 : -0.2;
+  const sideY = vector
+    ? real.bounds.min.y + (real.bounds.max.y - real.bounds.min.y) * 0.3
+    : real
+      ? real.bounds.min.y + (real.bounds.max.y - real.bounds.min.y) * 0.46
+      : dims.beltY - 0.02;
+  const sideX = vector ? real.bounds.max.x * 0.985 : real ? real.bounds.max.x * 0.9 : bodyWidthAt(vehicleId, -0.3) * 0.72;
+  rearNumber.position.set(
+    0,
+    real ? real.bounds.min.y + (real.bounds.max.y - real.bounds.min.y) * (vector ? 0.34 : 0.42) : dims.plateY,
+    real ? real.bounds.min.z - 0.012 : dims.tailZ - 0.03,
+  );
   rearNumber.rotation.y = Math.PI;
   chassis.add(rearNumber);
   for (const side of [-1, 1]) {
-    const sideNumber = new THREE.Mesh(new THREE.PlaneGeometry(plateH * 1.5, plateH * 0.86), numberMat.clone());
-    const x = bodyWidthAt(vehicleId, -0.3) * 0.955;
-    sideNumber.position.set(side * x, dims.beltY - 0.14, -0.34);
+    const sideNumber = new THREE.Mesh(
+      new THREE.PlaneGeometry(vector ? 0.62 : plateH * 1.5, vector ? 0.5 : plateH * 0.86),
+      numberMat.clone(),
+    );
+    sideNumber.position.set(side * sideX, sideY, sideZ);
     sideNumber.rotation.y = side * Math.PI * 0.5;
     chassis.add(sideNumber);
   }
+  }
 
-  // Accent blade along the splitter's leading edge.
-  const lip = new THREE.Mesh(geos.lens, materialFor("accent"));
-  lip.scale.set(dims.halfWidth * 1.5, 0.016, 0.035);
-  lip.position.set(0, dims.floorY - 0.004, dims.tipZ + dims.splitter * 0.06);
-  chassis.add(lip);
+  // The prototype's full-width accent blade sticks out past the pointed nose.
+  // Imported cars carry their own splitter stripe instead.
+  if (!real && vehicleId !== "surge") {
+    const lip = new THREE.Mesh(geos.lens, materialFor("accent"));
+    lip.scale.set(dims.halfWidth * 1.5, 0.016, 0.035);
+    lip.position.set(0, dims.floorY - 0.004, dims.tipZ + dims.splitter * 0.06);
+    chassis.add(lip);
+  }
 
   const headLight = new THREE.SpotLight(0xfff4e4, 3.4, 40, 0.5, 0.65, 1.4);
-  headLight.position.set(0, dims.lampY, dims.lampZ);
+  headLight.position.set(
+    0,
+    real ? real.bounds.min.y + (real.bounds.max.y - real.bounds.min.y) * 0.36 : dims.lampY,
+    real ? real.bounds.max.z - 0.15 : dims.lampZ,
+  );
   headLight.castShadow = false;
   const lightTarget = new THREE.Object3D();
   lightTarget.position.set(0, 0.15, 18);
@@ -506,7 +594,11 @@ export function createCarView(color: number, vehicleId: string, rival = false): 
   chassis.add(headLight, lightTarget);
 
   const tailLight = new THREE.PointLight(0xff1838, 0.08, 7, 2);
-  tailLight.position.set(0, dims.tailY, dims.tailZ - 0.16);
+  tailLight.position.set(
+    0,
+    real ? real.bounds.min.y + (real.bounds.max.y - real.bounds.min.y) * 0.4 : dims.tailY,
+    real ? real.bounds.min.z + 0.12 : dims.tailZ - 0.16,
+  );
   chassis.add(tailLight);
 
   const boost = new THREE.Group();
@@ -546,6 +638,7 @@ export function createCarView(color: number, vehicleId: string, rival = false): 
     tailLight,
     boostLight,
     hero: look.hero,
+    bodyLod: real ? real.lod : null,
     susp: [0, 0],
     suspVel: [0, 0],
     heave: 0,
@@ -553,6 +646,35 @@ export function createCarView(color: number, vehicleId: string, rival = false): 
     wasAir: false,
     stamp: performance.now(),
   };
+}
+
+function cornerOf(x: number, z: number): CarCorner {
+  if (z >= 0) return x >= 0 ? "FL" : "FR";
+  return x >= 0 ? "RL" : "RR";
+}
+
+function disposeUnusedBody(built: CarGeometry): void {
+  const seen = new Set<THREE.BufferGeometry>();
+  const drop = (geo: THREE.BufferGeometry | undefined) => {
+    if (!geo || seen.has(geo)) return;
+    seen.add(geo);
+    geo.dispose();
+  };
+  for (const geo of Object.values(built.parts)) drop(geo);
+  for (const wheel of built.wheels) {
+    drop(wheel.tire);
+    drop(wheel.rim);
+    drop(wheel.disc);
+    drop(wheel.caliper);
+  }
+}
+
+/** Low quality stays on the smaller body. Higher settings keep the near LOD. */
+export function setBodyDetail(view: CarView, quality: "low" | "medium" | "high"): void {
+  const lod = view.bodyLod;
+  const far = lod?.levels[1];
+  if (!far) return;
+  far.distance = quality === "low" ? 0 : 18;
 }
 
 function canvasTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number): THREE.CanvasTexture {
@@ -569,93 +691,157 @@ function canvasTex(draw: (g: CanvasRenderingContext2D, w: number, h: number) => 
 	return tex;
 }
 function terrainTexture(kind: string): THREE.CanvasTexture {
-	const base = kind === "coast" ? [
-		14,
-		36,
-		48
-	] : kind === "yard" ? [
-		28,
-		24,
-		20
-	] : kind === "core" ? [
-		22,
-		16,
-		18
-	] : [
-		18,
-		20,
-		24
-	];
-	return canvasTex((g, w, h) => {
-		g.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
-		g.fillRect(0, 0, w, h);
-		for (let i = 0; i < 1800; i++) {
-			const n = (Math.random() - .5) * 18;
-			g.fillStyle = `rgba(${base[0] + n},${base[1] + n},${base[2] + n},0.7)`;
-			g.fillRect(Math.random() * w, Math.random() * h, 4, 3);
-		}
-	}, 256, 256);
+  const base =
+    kind === "coast"
+      ? [8, 22, 40]
+      : kind === "yard"
+        ? [32, 16, 8]
+        : kind === "core"
+          ? [32, 8, 14]
+          : [10, 14, 32];
+  const speck =
+    kind === "coast"
+      ? "120,210,255"
+      : kind === "yard"
+        ? "255,160,60"
+        : kind === "core"
+          ? "255,70,110"
+          : "80,220,255";
+  return canvasTex(
+    (g, w, h) => {
+      g.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 700; i++) {
+        g.fillStyle = `rgba(${speck},0.28)`;
+        g.fillRect(Math.random() * w, Math.random() * h, 3, 2);
+      }
+    },
+    256,
+    256,
+  );
 }
 function skyDome(top: number, horizon: number, kind: string): THREE.Group {
-	const c = document.createElement("canvas");
-	c.width = 512;
-	c.height = 256;
-	const g = c.getContext("2d");
-	const up = new THREE.Color(top);
-	const mid = new THREE.Color(horizon);
-	const glow = kind === "yard" ? "#6a3a22" : kind === "coast" ? "#1d5a86" : kind === "core" ? "#5a2030" : "#1a6288";
-	const group = new THREE.Group();
-	if (g) {
-		const grad = g.createLinearGradient(0, 0, 0, 256);
-		const zenith = up.clone().multiplyScalar(kind === "coast" ? 1.45 : kind === "yard" ? 1.15 : kind === "core" ? 1.25 : 1.2);
-		const band = mid.clone().multiplyScalar(kind === "core" ? 1.35 : 1.25);
-		grad.addColorStop(0, `#${zenith.getHexString()}`);
-		grad.addColorStop(0.4, `#${band.getHexString()}`);
-		grad.addColorStop(0.68, glow);
-		grad.addColorStop(0.84, `#${mid.clone().multiplyScalar(kind === "yard" ? 1.05 : 1.15).getHexString()}`);
-		grad.addColorStop(1, `#${mid.clone().multiplyScalar(0.72).getHexString()}`);
-		g.fillStyle = grad;
-		g.fillRect(0, 0, 512, 256);
-		g.fillStyle = "rgba(255,255,255,0.85)";
-		for (let i = 0; i < 80; i++) {
-			const x = (i * 97) % 512;
-			const y = (i * 53) % 110;
-			g.globalAlpha = 0.25 + (i % 5) * 0.12;
-			g.fillRect(x, y, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1);
-		}
-		g.globalAlpha = 1;
-		const cloud = kind === "core" ? "rgba(120,70,78,0.34)" : kind === "yard" ? "rgba(140,90,60,0.32)" : "rgba(214,226,236,0.2)";
-		const puffs: Array<[number, number, number]> = [[70, 168, 120], [240, 150, 90], [400, 176, 140], [140, 92, 70], [340, 78, 56]];
-		for (const [x, y, rad] of puffs) {
-			const shade = g.createRadialGradient(x, y, rad * 0.15, x, y, rad);
-			shade.addColorStop(0, cloud);
-			shade.addColorStop(1, "rgba(0,0,0,0)");
-			g.fillStyle = shade;
-			g.fillRect(x - rad, y - rad * 0.45, rad * 2, rad * 0.9);
-		}
-	}
-	const tex = new THREE.CanvasTexture(c);
-	tex.colorSpace = THREE.SRGBColorSpace;
-	const dome = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 20), new THREE.MeshBasicMaterial({
-		map: tex,
-		side: THREE.BackSide,
-		depthWrite: false,
-		fog: false,
-	}));
-	group.add(dome);
-	const moonColor = kind === "yard" ? 0xffd2b0 : kind === "core" ? 0xf0d0d8 : 0xe7eef8;
-	const moon = new THREE.Mesh(new THREE.SphereGeometry(16, 18, 14), new THREE.MeshBasicMaterial({ color: moonColor, fog: false }));
-	moon.position.set(kind === "coast" ? -380 : 460, 280, kind === "yard" ? 220 : -260);
-	const halo = new THREE.Mesh(new THREE.SphereGeometry(34, 16, 12), new THREE.MeshBasicMaterial({
-		color: moonColor,
-		transparent: true,
-		opacity: 0.12,
-		depthWrite: false,
-		fog: false,
-	}));
-	halo.position.copy(moon.position);
-	group.add(moon, halo);
-	return group;
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 256;
+  const g = c.getContext("2d");
+  const group = new THREE.Group();
+  const nebula =
+    kind === "yard"
+      ? ["#140804", "#c45a18", "#ffd2a0"]
+      : kind === "coast"
+        ? ["#041018", "#0e4e78", "#9fd8ff"]
+        : kind === "core"
+          ? ["#14060e", "#a01830", "#ffb0c0"]
+          : ["#07091a", "#6a1860", "#2ee6ff"];
+  const zenith = new THREE.Color(top).lerp(new THREE.Color(nebula[0]), 0.72);
+  if (g) {
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, `#${zenith.getHexString()}`);
+    grad.addColorStop(0.38, nebula[0]);
+    grad.addColorStop(0.58, nebula[1]);
+    grad.addColorStop(0.74, nebula[2]);
+    grad.addColorStop(1, `#${new THREE.Color(horizon).getHexString()}`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 512, 256);
+    g.fillStyle = "#ffffff";
+    for (let i = 0; i < 150; i++) {
+      const x = (i * 97) % 512;
+      const y = (i * 53) % 148;
+      g.globalAlpha = 0.28 + (i % 5) * 0.12;
+      const s = i % 11 === 0 ? 2 : 1;
+      g.fillRect(x, y, s, s);
+    }
+    g.globalAlpha = 1;
+    const blooms: Array<[number, number, number, string]> =
+      kind === "yard"
+        ? [
+            [90, 78, 100, "rgba(255,140,48,0.38)"],
+            [320, 96, 130, "rgba(255,210,150,0.2)"],
+          ]
+        : kind === "coast"
+          ? [
+              [400, 150, 150, "rgba(80,180,255,0.32)"],
+              [130, 64, 90, "rgba(190,230,255,0.16)"],
+            ]
+          : kind === "core"
+            ? [
+                [210, 84, 120, "rgba(255,51,85,0.4)"],
+                [420, 120, 80, "rgba(255,90,140,0.22)"],
+              ]
+            : [
+                [100, 96, 110, "rgba(255,61,206,0.3)"],
+                [350, 78, 130, "rgba(46,230,255,0.24)"],
+              ];
+    for (const [x, y, rad, color] of blooms) {
+      const shade = g.createRadialGradient(x, y, rad * 0.12, x, y, rad);
+      shade.addColorStop(0, color);
+      shade.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = shade;
+      g.beginPath();
+      g.arc(x, y, rad, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(2000, 32, 20),
+    new THREE.MeshBasicMaterial({
+      map: tex,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  group.add(dome);
+  const moonColor =
+    kind === "yard"
+      ? 0xffb27a
+      : kind === "core"
+        ? 0xffe4ea
+        : kind === "coast"
+          ? 0x9fd4ff
+          : 0xf4f7ff;
+  const moon = new THREE.Mesh(
+    new THREE.SphereGeometry(16, 18, 14),
+    new THREE.MeshBasicMaterial({ color: moonColor, fog: false }),
+  );
+  const moonScale = kind === "coast" ? 4.4 : kind === "yard" ? 2.5 : kind === "core" ? 0.72 : 1;
+  moon.scale.setScalar(moonScale);
+  moon.position.set(
+    kind === "coast" ? -260 : kind === "yard" ? -380 : 460,
+    kind === "coast" ? 36 : kind === "yard" ? 150 : 280,
+    kind === "yard" ? 180 : -260,
+  );
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(34 * (kind === "coast" ? 1.8 : 1), 16, 12),
+    new THREE.MeshBasicMaterial({
+      color: moonColor,
+      transparent: true,
+      opacity: kind === "coast" ? 0.2 : 0.14,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  halo.position.copy(moon.position);
+  const ringColor =
+    kind === "yard"
+      ? 0xffb020
+      : kind === "core"
+        ? 0xff3355
+        : kind === "coast"
+          ? 0xb7f4ff
+          : 0x2ee6ff;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(kind === "coast" ? 78 : kind === "yard" ? 48 : 28, 1.15, 6, 56),
+    new THREE.MeshBasicMaterial({ color: ringColor, fog: false, transparent: true, opacity: 0.9 }),
+  );
+  ring.position.copy(moon.position);
+  ring.rotation.x = kind === "yard" ? 1.15 : 1.02;
+  ring.rotation.z = kind === "core" ? 0.45 : 0.18;
+  group.add(moon, halo, ring);
+  return group;
 }
 function signTexture(text: string, color: string): THREE.CanvasTexture {
 	const tex = canvasTex((g, w, h) => {
@@ -901,13 +1087,14 @@ export function buildScene(track: Track, carsIn: CarPaint[]): SceneBundle {
 			color: 0xffffff,
 			map: canvasTex((g, w, h) => {
 				const grad = g.createLinearGradient(0, 0, 0, h);
-				grad.addColorStop(0, "#0d4e72");
-				grad.addColorStop(0.45, "#1a7eaa");
-				grad.addColorStop(1, "#0c3e5c");
+				grad.addColorStop(0, "#062033");
+				grad.addColorStop(0.42, "#0c3d66");
+				grad.addColorStop(0.72, "#49b7ff");
+				grad.addColorStop(1, "#071422");
 				g.fillStyle = grad;
 				g.fillRect(0, 0, w, h);
-				g.fillStyle = "rgba(210,235,255,0.18)";
-				g.fillRect(w * 0.42, 0, w * 0.16, h);
+				g.fillStyle = "rgba(180,240,255,0.22)";
+				g.fillRect(w * 0.38, 0, w * 0.08, h);
 				for (let i = 0; i < 18; i++) {
 					g.strokeStyle = `rgba(180,220,240,${0.05 + (i % 3) * 0.03})`;
 					g.beginPath();
@@ -918,15 +1105,15 @@ export function buildScene(track: Track, carsIn: CarPaint[]): SceneBundle {
 			}, 256, 256),
 			roughness: 0.35,
 			metalness: 0.28,
-			emissive: 0x083048,
-			emissiveIntensity: 0.25,
+			emissive: 0x0a3a66,
+			emissiveIntensity: 0.45,
 		}));
 		sea.rotation.x = -Math.PI / 2;
 		sea.position.y = track.minY - .2;
 		sea.userData.noShadow = true;
 		scene.add(sea);
 		const glint = new THREE.Mesh(new THREE.PlaneGeometry(160, 1600), new THREE.MeshBasicMaterial({
-			color: 0xd7ecff,
+			color: 0x7af0ff,
 			transparent: true,
 			opacity: 0.2,
 			depthWrite: false
@@ -1034,7 +1221,7 @@ function disposeMaterialOnce(
 	if (seenMaterials.has(material)) return;
 	seenMaterials.add(material);
 	for (const value of Object.values(material)) {
-		if (!(value instanceof THREE.Texture) || seenTextures.has(value)) continue;
+		if (!(value instanceof THREE.Texture) || seenTextures.has(value) || isSharedAsset(value)) continue;
 		seenTextures.add(value);
 		value.dispose();
 	}
@@ -1047,7 +1234,7 @@ export function releaseObject(root: THREE.Object3D): void {
 	const seenTextures = new Set<THREE.Texture>();
 	root.traverse((obj) => {
 		const mesh = obj as THREE.Mesh;
-		if (mesh.geometry && !SHARED_GEOS.has(mesh.geometry) && !seenGeometries.has(mesh.geometry)) {
+		if (mesh.geometry && !SHARED_GEOS.has(mesh.geometry) && !isSharedAsset(mesh.geometry) && !seenGeometries.has(mesh.geometry)) {
 			seenGeometries.add(mesh.geometry);
 			mesh.geometry.dispose();
 		}
@@ -1096,7 +1283,7 @@ export function disposeBundle(bundle: SceneBundle): void {
 	bundle.scene.traverse((obj) => {
 		if (underRoad(obj, bundle.road.group)) return;
 		const mesh = obj as THREE.Mesh;
-		if (mesh.geometry && !SHARED_GEOS.has(mesh.geometry) && !seenGeo.has(mesh.geometry)) {
+		if (mesh.geometry && !SHARED_GEOS.has(mesh.geometry) && !isSharedAsset(mesh.geometry) && !seenGeo.has(mesh.geometry)) {
 			seenGeo.add(mesh.geometry);
 			mesh.geometry.dispose();
 		}

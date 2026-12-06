@@ -175,6 +175,7 @@ type GameState = {
   volume: number;
   steerSens: number;
   touch: TouchMode;
+  steerStyle: SaveData["settings"]["steerStyle"];
   autoAccelerate: boolean;
   difficulty: AiDifficulty;
   screen: MenuScreen;
@@ -213,7 +214,7 @@ type GameState = {
   commitRace: (trackId: string, raceTime: number, bestLap: number | null, finishers?: CupFinisher[], extras?: RaceExtras) => void;
   setSettingsOpen: (open: boolean) => void;
   patchSettings: (
-    partial: Partial<Pick<SaveData["settings"], "quality" | "volume" | "steerSens" | "touch" | "autoAccelerate" | "difficulty">>,
+    partial: Partial<Pick<SaveData["settings"], "quality" | "volume" | "steerSens" | "touch" | "steerStyle" | "autoAccelerate" | "difficulty">>,
   ) => void;
   hydrate: (data: SaveData) => void;
   /** Dev preview only. Does not write unlocks into the save. */
@@ -249,6 +250,7 @@ function snapshot(s: GameState): SaveData {
       volume: s.volume,
       steerSens: s.steerSens,
       touch: s.touch,
+      steerStyle: s.steerStyle,
       autoAccelerate: s.autoAccelerate,
       difficulty: s.difficulty,
     },
@@ -262,6 +264,7 @@ function applySave(data: SaveData) {
     volume: data.settings.volume,
     steerSens: data.settings.steerSens,
     touch: data.settings.touch,
+    steerStyle: data.settings.steerStyle,
     autoAccelerate: data.settings.autoAccelerate,
     difficulty: data.settings.difficulty,
     selectedVehicle: data.selectedVehicle,
@@ -305,6 +308,7 @@ export const useGame = create<GameState>((set, get) => ({
   volume: defaultSave.settings.volume,
   steerSens: defaultSave.settings.steerSens,
   touch: defaultSave.settings.touch,
+  steerStyle: defaultSave.settings.steerStyle,
   autoAccelerate: defaultSave.settings.autoAccelerate,
   difficulty: defaultSave.settings.difficulty,
   screen: "title",

@@ -16,12 +16,30 @@ export const touch = {
 export const STEERING_WHEEL_LIMIT = (115 * Math.PI) / 180;
 const STEERING_WHEEL_DEAD_ZONE = 0.08;
 
+/**
+ * Invisible touch zones. `x` is the pointer's position inside the steering
+ * field (0 at the left edge). Positive steer is left, matching KeyA.
+ * A band around the middle is a dead zone so a resting thumb does not turn.
+ */
+export function zoneSteer(x: number, width: number): number {
+  if (!(width > 0) || !Number.isFinite(x)) return 0;
+  const mid = width * 0.5;
+  const span = mid * 0.86;
+  const raw = (mid - x) / span;
+  const magnitude = Math.abs(raw);
+  if (magnitude <= 0.12) return 0;
+  return clamp((Math.sign(raw) * (magnitude - 0.12)) / 0.88, -1, 1);
+}
+
 /** Maps clockwise wheel rotation to right steering and removes a small centre dead zone. */
 export function mapSteeringWheelRotation(rotationRadians: number): number {
   const normalized = clamp(-rotationRadians / STEERING_WHEEL_LIMIT, -1, 1);
   const magnitude = Math.abs(normalized);
   if (magnitude <= STEERING_WHEEL_DEAD_ZONE) return 0;
-  return Math.sign(normalized) * ((magnitude - STEERING_WHEEL_DEAD_ZONE) / (1 - STEERING_WHEEL_DEAD_ZONE));
+  return (
+    Math.sign(normalized) *
+    ((magnitude - STEERING_WHEEL_DEAD_ZONE) / (1 - STEERING_WHEEL_DEAD_ZONE))
+  );
 }
 
 /** Brake input always suppresses both manual and automatic throttle. */
@@ -50,7 +68,8 @@ export function setTestKeys(codes: string[]): void {
 export function attachInput(): () => void {
   const onDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code))
+      e.preventDefault();
     keys.add(e.code);
   };
   const onUp = (e: KeyboardEvent) => {
@@ -73,7 +92,13 @@ export function attachInput(): () => void {
   };
 }
 
-function gamepadBits(): { steer: number; throttle: number; brake: number; drift: boolean; boost: boolean } {
+function gamepadBits(): {
+  steer: number;
+  throttle: number;
+  brake: number;
+  drift: boolean;
+  boost: boolean;
+} {
   const pads = navigator.getGamepads?.() ?? [];
   for (const pad of pads) {
     if (!pad) continue;

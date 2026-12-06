@@ -33,7 +33,7 @@ describe("save system", () => {
 
   it("clamps settings to allowed ranges", () => {
     const save = normalizeSave({
-      settings: { quality: "medium", volume: 2, steerSens: 0, touch: "auto", autoAccelerate: false, difficulty: "normal" },
+      settings: { quality: "medium", volume: 2, steerSens: 0, touch: "auto", steerStyle: "zones", autoAccelerate: false, difficulty: "normal" },
     } as Partial<SaveData>);
     assert.equal(save.settings.volume, 1);
     assert.equal(save.settings.steerSens, 0.6);
