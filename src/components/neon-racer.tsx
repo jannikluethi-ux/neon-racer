@@ -337,7 +337,7 @@ function SettingsPanel({ onShowHowTo }: { onShowHowTo: () => void }) {
             </button>
           ))}
         </div>
-        <p className="result-meta">Low hides scenery and headlights. High sharpens reflections. Handling stays the same.</p>
+        <p className="result-meta">Low hides decorative scenery and headlights. High sharpens reflections. Handling stays the same.</p>
       </label>
       <label className="field">
         <span>VOLUME {Math.round(volume * 100)}</span>
