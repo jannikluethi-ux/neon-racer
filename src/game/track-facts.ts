@@ -16,10 +16,10 @@ export type CourseFacts = {
 };
 
 const ENV: Record<string, string> = {
-  city: "City circuit",
-  yard: "Elevated industrial",
-  coast: "Coast highway",
-  core: "Reactor complex",
+  city: "Neon reach",
+  yard: "Amber docks",
+  coast: "Glass orbit",
+  core: "Crimson core",
 };
 
 const factsCache = new Map<string, CourseFacts>();

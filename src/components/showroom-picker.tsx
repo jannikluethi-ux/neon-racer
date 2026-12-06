@@ -2,7 +2,14 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { carMedal, carRequirement, medalName, RACE_MARKS, trackRequirement } from "@/game/mastery";
 import { formatRaceTime } from "@/game/math";
 import { isTrackUnlocked, isVehicleUnlocked, SAVE_VERSION } from "@/game/save";
-import { clampPitch, clampZoom, retarget, showcase, wrapIndex, type ShowcaseView } from "@/game/showcase";
+import {
+  clampPitch,
+  clampZoom,
+  retarget,
+  showcase,
+  wrapIndex,
+  type ShowcaseView,
+} from "@/game/showcase";
 import { useGame } from "@/game/store";
 import { courseFacts, formatLength } from "@/game/track-facts";
 import { TRACKS } from "@/game/track-def";
@@ -83,6 +90,7 @@ function snapshot() {
       volume: s.volume,
       steerSens: s.steerSens,
       touch: s.touch,
+      steerStyle: s.steerStyle,
       autoAccelerate: s.autoAccelerate,
       difficulty: s.difficulty,
     },
@@ -108,7 +116,8 @@ function useCarouselKeys(
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+        return;
       if (event.code === "ArrowLeft" || event.code === "KeyA") {
         event.preventDefault();
         stepRef.current(-1);
@@ -257,11 +266,45 @@ function StageHit({
   );
 }
 
+function PickerRail({
+  label,
+  items,
+  onPick,
+}: {
+  label: string;
+  items: { id: string; name: string; focus: boolean; selected: boolean; locked: boolean }[];
+  onPick: (index: number) => void;
+}) {
+  return (
+    <div className="picker-rail" role="listbox" aria-label={label}>
+      {items.map((item, index) => (
+        <button
+          key={item.id}
+          type="button"
+          role="option"
+          aria-selected={item.focus}
+          className={`rail-item${item.locked ? " is-locked" : ""}${item.selected ? " is-selected" : ""}`}
+          onClick={() => onPick(index)}
+        >
+          <strong>{item.name}</strong>
+          <small>{item.locked ? "Locked" : item.selected ? "Selected" : "Open"}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ViewChips({ view, onView }: { view: ShowcaseView; onView: (view: ShowcaseView) => void }) {
   return (
     <div className="view-chips" role="group" aria-label="Camera">
       {VIEWS.map((id) => (
-        <button key={id} type="button" className="chip" aria-pressed={view === id} onClick={() => onView(id)}>
+        <button
+          key={id}
+          type="button"
+          className="chip"
+          aria-pressed={view === id}
+          onClick={() => onView(id)}
+        >
           {id}
         </button>
       ))}
@@ -290,7 +333,10 @@ export function CarSelect() {
   const open = useGame((s) => s.openScreen);
   const mastery = useGame((s) => s.carMastery);
   const [focus, setFocus] = useState(() => {
-    const idx = Math.max(0, VEHICLES.findIndex((car) => car.id === useGame.getState().selectedVehicle));
+    const idx = Math.max(
+      0,
+      VEHICLES.findIndex((car) => car.id === useGame.getState().selectedVehicle),
+    );
     showcase.car = idx;
     showcase.carTarget = idx;
     return idx;
@@ -302,7 +348,9 @@ export function CarSelect() {
   const stats: VehicleStats = measureVehicle(def);
   const row = mastery[def.id];
   const recognition = carMedal(row);
-  const rule = openCar ? null : carRequirement(def.id, { ...save, unlockedVehicles: unlocked, carMastery: mastery });
+  const rule = openCar
+    ? null
+    : carRequirement(def.id, { ...save, unlockedVehicles: unlocked, carMastery: mastery });
   const token = classToken(def.name);
   const count = VEHICLES.length;
 
@@ -310,7 +358,8 @@ export function CarSelect() {
     const idx = wrapIndex(index, count);
     setFocus(idx);
     const car = VEHICLES[idx];
-    if (car && isVehicleUnlocked(car.id, { ...save, unlockedVehicles: unlocked }, unlockAll)) pick(car.id);
+    if (car && isVehicleUnlocked(car.id, { ...save, unlockedVehicles: unlocked }, unlockAll))
+      pick(car.id);
   };
 
   const step = (dir: number) => {
@@ -328,19 +377,51 @@ export function CarSelect() {
   const stage = useStageCover();
 
   return (
-    <section ref={stage.ref} className="picker" data-carousel="cars" data-focus={def.id} data-view={view} data-layout={stage.layout}>
+    <section
+      ref={stage.ref}
+      className="picker"
+      data-carousel="cars"
+      data-focus={def.id}
+      data-view={view}
+      data-layout={stage.layout}
+    >
       <header className="picker-top">
         <p className="eyebrow">Garage</p>
         <ViewChips view={view} onView={chooseView} />
       </header>
-      <button type="button" className="chev chev-left" aria-label="Previous car" onClick={() => step(-1)}>
+      <button
+        type="button"
+        className="chev chev-left"
+        aria-label="Previous car"
+        onClick={() => step(-1)}
+      >
         ‹
       </button>
-      <button type="button" className="chev chev-right" aria-label="Next car" onClick={() => step(1)}>
+      <button
+        type="button"
+        className="chev chev-right"
+        aria-label="Next car"
+        onClick={() => step(1)}
+      >
         ›
       </button>
       <StageHit kind="car" count={count} onPreview={setFocus} onSettle={settle} />
       <footer className="picker-dock">
+        <PickerRail
+          label="Cars"
+          onPick={(index) => {
+            const idx = wrapIndex(index, count);
+            showcase.carTarget = retarget(showcase.carTarget, idx, count);
+            settle(idx);
+          }}
+          items={VEHICLES.map((car, index) => ({
+            id: car.id,
+            name: car.name,
+            focus: index === focus,
+            selected: selected === car.id,
+            locked: !isVehicleUnlocked(car.id, { ...save, unlockedVehicles: unlocked }, unlockAll),
+          }))}
+        />
         <div className="dock-copy">
           <h2>
             {def.name}
@@ -357,31 +438,70 @@ export function CarSelect() {
             </p>
           ) : (
             <p className="dock-meta">
-              {selected === def.id ? "Selected" : "In view"} · {medalName(recognition) === "—" ? "No medal" : medalName(recognition)} · {row?.wins ?? 0} wins
+              {selected === def.id ? "Selected" : "In view"} ·{" "}
+              {medalName(recognition) === "—" ? "No medal" : medalName(recognition)} ·{" "}
+              {row?.wins ?? 0} wins
             </p>
           )}
         </div>
         <div className="dock-stats">
-          <StatLine label="Accel" value={stats.launch.toFixed(1)} fill={stats.launch / STAT_SCALES.launch} />
-          <StatLine label="Speed" value={`${Math.round(stats.topKmh)}`} fill={stats.topKmh / STAT_SCALES.topKmh} />
-          <StatLine label="Grip" value={stats.grip.toFixed(1)} fill={stats.grip / STAT_SCALES.grip} />
-          <StatLine label="Brake" value={stats.brake.toFixed(1)} fill={stats.brake / STAT_SCALES.brake} />
+          <StatLine
+            label="Accel"
+            value={stats.launch.toFixed(1)}
+            fill={stats.launch / STAT_SCALES.launch}
+          />
+          <StatLine
+            label="Speed"
+            value={`${Math.round(stats.topKmh)}`}
+            fill={stats.topKmh / STAT_SCALES.topKmh}
+          />
+          <StatLine
+            label="Grip"
+            value={stats.grip.toFixed(1)}
+            fill={stats.grip / STAT_SCALES.grip}
+          />
+          <StatLine
+            label="Brake"
+            value={stats.brake.toFixed(1)}
+            fill={stats.brake / STAT_SCALES.brake}
+          />
         </div>
         <div className="stack picker-actions">
           {flow === "race" ? (
-            <button type="button" className="btn btn-primary" disabled={!openCar} onClick={() => open("tracks", "race")}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!openCar}
+              onClick={() => open("tracks", "race")}
+            >
               Next — track
             </button>
           ) : flow === "cup" ? (
-            <button type="button" className="btn btn-primary" disabled={!openCar} onClick={() => open("cup-diff", "cup")}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!openCar}
+              onClick={() => open("cup-diff", "cup")}
+            >
               Next — difficulty
             </button>
           ) : (
-            <button type="button" className="btn btn-primary" disabled={!openCar} onClick={() => open("title", "browse")}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!openCar}
+              onClick={() => open("title", "browse")}
+            >
               Done
             </button>
           )}
-          <button type="button" className="btn" onClick={() => open(flow === "cup" ? "cup" : "title", flow === "race" ? "browse" : flow)}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              open(flow === "cup" ? "cup" : "title", flow === "race" ? "browse" : flow)
+            }
+          >
             Back
           </button>
         </div>
@@ -401,7 +521,10 @@ export function TrackSelect() {
   const open = useGame((s) => s.openScreen);
   const mastery = useGame((s) => s.trackMastery);
   const [focus, setFocus] = useState(() => {
-    const idx = Math.max(0, TRACKS.findIndex((track) => track.id === useGame.getState().selectedTrack));
+    const idx = Math.max(
+      0,
+      TRACKS.findIndex((track) => track.id === useGame.getState().selectedTrack),
+    );
     showcase.track = idx;
     showcase.trackTarget = idx;
     return idx;
@@ -443,7 +566,13 @@ export function TrackSelect() {
   const stage = useStageCover();
 
   return (
-    <section ref={stage.ref} className="picker" data-carousel="tracks" data-focus={def.id} data-layout={stage.layout}>
+    <section
+      ref={stage.ref}
+      className="picker"
+      data-carousel="tracks"
+      data-focus={def.id}
+      data-layout={stage.layout}
+    >
       <header className="picker-top">
         <div>
           <p className="eyebrow">Circuits</p>
@@ -451,18 +580,44 @@ export function TrackSelect() {
         </div>
         <ViewChips view={view} onView={chooseView} />
       </header>
-      <button type="button" className="chev chev-left" aria-label="Previous track" onClick={() => step(-1)}>
+      <button
+        type="button"
+        className="chev chev-left"
+        aria-label="Previous track"
+        onClick={() => step(-1)}
+      >
         ‹
       </button>
-      <button type="button" className="chev chev-right" aria-label="Next track" onClick={() => step(1)}>
+      <button
+        type="button"
+        className="chev chev-right"
+        aria-label="Next track"
+        onClick={() => step(1)}
+      >
         ›
       </button>
       <StageHit kind="track" count={count} onPreview={setFocus} onSettle={settle} />
       <footer className="picker-dock">
+        <PickerRail
+          label="Tracks"
+          onPick={(index) => {
+            const idx = wrapIndex(index, count);
+            showcase.trackTarget = retarget(showcase.trackTarget, idx, count);
+            settle(idx);
+          }}
+          items={TRACKS.map((track, index) => ({
+            id: track.id,
+            name: track.name,
+            focus: index === focus,
+            selected: selected === track.id,
+            locked: !isTrackUnlocked(track.id, save, unlockAll),
+          }))}
+        />
         <div className="dock-copy">
           <h2>{def.name}</h2>
           <p>
-            {facts.environment} · {formatLength(facts.lengthM)} · {facts.corners} {facts.corners === 1 ? "corner" : "corners"} · {def.laps} laps
+            {facts.environment} · {formatLength(facts.lengthM)} · {facts.corners}{" "}
+            {facts.corners === 1 ? "corner" : "corners"} · {def.laps} laps
           </p>
           <p>{rule ? rule.requirement : def.blurb}</p>
           {rule ? <p className="lock-note">{rule.progress}</p> : null}
@@ -477,7 +632,9 @@ export function TrackSelect() {
         </div>
         <div className="dock-stats">
           <p className="dock-meta">{def.difficulty}</p>
-          <p className="dock-meta">Lap best {row?.bestLap != null ? formatRaceTime(row.bestLap) : "—"}</p>
+          <p className="dock-meta">
+            Lap best {row?.bestLap != null ? formatRaceTime(row.bestLap) : "—"}
+          </p>
         </div>
         <div className="stack picker-actions">
           {flow === "race" ? (
@@ -493,7 +650,11 @@ export function TrackSelect() {
               Start race
             </button>
           ) : (
-            <button type="button" className="btn btn-primary" onClick={() => open("title", "browse")}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => open("title", "browse")}
+            >
               Done
             </button>
           )}

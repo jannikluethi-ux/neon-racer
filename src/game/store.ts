@@ -1,14 +1,40 @@
 import { create } from "zustand";
-import { createCup, currentRound, earnedUnlocks, playerStanding, recordRound, restartCup, roundsOf, type ActiveChampionship, type CupFinisher } from "./championship";
+import {
+  createCup,
+  currentRound,
+  earnedUnlocks,
+  playerStanding,
+  recordRound,
+  restartCup,
+  roundsOf,
+  type ActiveChampionship,
+  type CupFinisher,
+} from "./championship";
 import { dailyEvent } from "./daily";
-import { applyProgress, emptyCareer, type CarMastery, type CareerStats, type ChallengeProgress, type RaceSummary, type TrackMastery } from "./mastery";
+import {
+  applyProgress,
+  emptyCareer,
+  type CarMastery,
+  type CareerStats,
+  type ChallengeProgress,
+  type RaceSummary,
+  type TrackMastery,
+} from "./mastery";
 import type { SaveData, Quality, TouchMode, AiDifficulty, TrackRecord } from "./save";
-import { commitFinish, defaultSave, isTrackUnlocked, isVehicleUnlocked, SAVE_VERSION, writeSave } from "./save";
+import {
+  commitFinish,
+  defaultSave,
+  isTrackUnlocked,
+  isVehicleUnlocked,
+  SAVE_VERSION,
+  writeSave,
+} from "./save";
 import { trackById } from "./track-def";
 import { vehicleById } from "./vehicle-def";
 import type { CourseId, Phase } from "./types";
 
-export type MenuScreen = "title" | "cars" | "tracks" | "settings" | "profile" | "cup" | "cup-diff" | "cup-brief";
+export type MenuScreen =
+  "title" | "cars" | "tracks" | "settings" | "profile" | "cup" | "cup-diff" | "cup-brief";
 export type MenuFlow = "browse" | "race" | "cup";
 export type PersonalBest = "lap" | "race" | "both" | null;
 export type ConfirmKind = "quit" | "replace" | null;
@@ -175,6 +201,7 @@ type GameState = {
   volume: number;
   steerSens: number;
   touch: TouchMode;
+  steerStyle: SaveData["settings"]["steerStyle"];
   autoAccelerate: boolean;
   difficulty: AiDifficulty;
   screen: MenuScreen;
@@ -210,10 +237,27 @@ type GameState = {
   selectTrack: (id: string) => void;
   beginRace: () => void;
   beginDailyRace: () => void;
-  commitRace: (trackId: string, raceTime: number, bestLap: number | null, finishers?: CupFinisher[], extras?: RaceExtras) => void;
+  commitRace: (
+    trackId: string,
+    raceTime: number,
+    bestLap: number | null,
+    finishers?: CupFinisher[],
+    extras?: RaceExtras,
+  ) => void;
   setSettingsOpen: (open: boolean) => void;
   patchSettings: (
-    partial: Partial<Pick<SaveData["settings"], "quality" | "volume" | "steerSens" | "touch" | "autoAccelerate" | "difficulty">>,
+    partial: Partial<
+      Pick<
+        SaveData["settings"],
+        | "quality"
+        | "volume"
+        | "steerSens"
+        | "touch"
+        | "steerStyle"
+        | "autoAccelerate"
+        | "difficulty"
+      >
+    >,
   ) => void;
   hydrate: (data: SaveData) => void;
   /** Dev preview only. Does not write unlocks into the save. */
@@ -249,6 +293,7 @@ function snapshot(s: GameState): SaveData {
       volume: s.volume,
       steerSens: s.steerSens,
       touch: s.touch,
+      steerStyle: s.steerStyle,
       autoAccelerate: s.autoAccelerate,
       difficulty: s.difficulty,
     },
@@ -262,6 +307,7 @@ function applySave(data: SaveData) {
     volume: data.settings.volume,
     steerSens: data.settings.steerSens,
     touch: data.settings.touch,
+    steerStyle: data.settings.steerStyle,
     autoAccelerate: data.settings.autoAccelerate,
     difficulty: data.settings.difficulty,
     selectedVehicle: data.selectedVehicle,
@@ -305,6 +351,7 @@ export const useGame = create<GameState>((set, get) => ({
   volume: defaultSave.settings.volume,
   steerSens: defaultSave.settings.steerSens,
   touch: defaultSave.settings.touch,
+  steerStyle: defaultSave.settings.steerStyle,
   autoAccelerate: defaultSave.settings.autoAccelerate,
   difficulty: defaultSave.settings.difficulty,
   screen: "title",
@@ -336,8 +383,21 @@ export const useGame = create<GameState>((set, get) => ({
   cupPick: "neon-cup",
   raceContext: null,
   confirm: null,
-  requestStart: () => set((s) => ({ startNonce: s.startNonce + 1, settingsOpen: false, course: "race", screen: "title", paused: false })),
-  requestPad: () => set((s) => ({ startNonce: s.startNonce + 1, settingsOpen: false, course: "pad", screen: "title" })),
+  requestStart: () =>
+    set((s) => ({
+      startNonce: s.startNonce + 1,
+      settingsOpen: false,
+      course: "race",
+      screen: "title",
+      paused: false,
+    })),
+  requestPad: () =>
+    set((s) => ({
+      startNonce: s.startNonce + 1,
+      settingsOpen: false,
+      course: "pad",
+      screen: "title",
+    })),
   requestRestart: () => set((s) => ({ restartNonce: s.restartNonce + 1, paused: false })),
   requestMenu: (screen = "title") =>
     set((s) => ({
@@ -349,7 +409,8 @@ export const useGame = create<GameState>((set, get) => ({
       confirm: null,
       paused: false,
     })),
-  openScreen: (screen, flow) => set((s) => ({ screen, flow: flow ?? s.flow, settingsOpen: screen === "settings" })),
+  openScreen: (screen, flow) =>
+    set((s) => ({ screen, flow: flow ?? s.flow, settingsOpen: screen === "settings" })),
   selectVehicle: (id) => {
     const s = get();
     if (!isVehicleUnlocked(id, snapshot(s), s.unlockAll)) return;
@@ -366,7 +427,17 @@ export const useGame = create<GameState>((set, get) => ({
     const s = get();
     if (!isTrackUnlocked(s.selectedTrack, snapshot(s), s.unlockAll)) return;
     if (!isVehicleUnlocked(s.selectedVehicle, snapshot(s), s.unlockAll)) return;
-    set({ startNonce: s.startNonce + 1, course: "race", screen: "title", settingsOpen: false, personalBest: null, freshUnlock: null, lastProgress: null, sectorReview: null, raceContext: null });
+    set({
+      startNonce: s.startNonce + 1,
+      course: "race",
+      screen: "title",
+      settingsOpen: false,
+      personalBest: null,
+      freshUnlock: null,
+      lastProgress: null,
+      sectorReview: null,
+      raceContext: null,
+    });
   },
   beginDailyRace: () => {
     const s = get();
@@ -380,7 +451,13 @@ export const useGame = create<GameState>((set, get) => ({
       freshUnlock: null,
       lastProgress: null,
       sectorReview: null,
-      raceContext: { trackId: event.trackId, vehicleId: event.vehicleId, difficulty: s.difficulty, cup: false, daily: true },
+      raceContext: {
+        trackId: event.trackId,
+        vehicleId: event.vehicleId,
+        difficulty: s.difficulty,
+        cup: false,
+        daily: true,
+      },
     });
   },
   commitRace: (trackId, raceTime, bestLap, finishers?: CupFinisher[], extras?: RaceExtras) => {
@@ -388,17 +465,28 @@ export const useGame = create<GameState>((set, get) => ({
     const previousLap = before.trackRecords[trackId]?.bestLap ?? null;
     const previousRace = before.trackRecords[trackId]?.bestRace ?? null;
     const previousSectors = before.trackRecords[trackId]?.bestSectors ?? [];
-    const currentSectors = extras?.sectorTimes?.map((time) => (typeof time === "number" && time > 0 ? time : 0)) ?? [];
+    const currentSectors =
+      extras?.sectorTimes?.map((time) => (typeof time === "number" && time > 0 ? time : 0)) ?? [];
     const sectorDeltas = currentSectors.map((time, index) => {
       const previous = previousSectors[index] ?? 0;
       return previous > 0 ? time - previous : null;
     });
-    const biggestLoss = sectorDeltas.reduce<{ index: number; seconds: number } | null>((best, delta, index) => {
-      if (delta == null || delta <= 0 || (best != null && delta <= best.seconds)) return best;
-      return { index, seconds: delta };
-    }, null);
+    const biggestLoss = sectorDeltas.reduce<{ index: number; seconds: number } | null>(
+      (best, delta, index) => {
+        if (delta == null || delta <= 0 || (best != null && delta <= best.seconds)) return best;
+        return { index, seconds: delta };
+      },
+      null,
+    );
     const result = commitFinish(before, trackId, raceTime, bestLap, extras?.sectorTimes);
-    const personalBest: PersonalBest = result.newLap && result.newRace ? "both" : result.newLap ? "lap" : result.newRace ? "race" : null;
+    const personalBest: PersonalBest =
+      result.newLap && result.newRace
+        ? "both"
+        : result.newLap
+          ? "lap"
+          : result.newRace
+            ? "race"
+            : null;
     const prior = get().cup;
     const wasComplete = prior?.complete ?? false;
     let cup = prior;
@@ -430,7 +518,8 @@ export const useGame = create<GameState>((set, get) => ({
       result.save.unlockedTracks = [...tracks];
       result.save.unlockedVehicles = [...vehicles];
     }
-    const justCup = cup && cup.complete && !wasComplete ? { id: cup.id, place: playerStanding(cup).place } : null;
+    const justCup =
+      cup && cup.complete && !wasComplete ? { id: cup.id, place: playerStanding(cup).place } : null;
     const summary =
       extras != null
         ? applyProgress(
@@ -456,18 +545,18 @@ export const useGame = create<GameState>((set, get) => ({
       personalBest,
       freshUnlock: names.length > 0 ? names.join(" · ") : null,
       lastProgress: summary,
-      sectorReview:
-        currentSectors.some((time) => time > 0)
-          ? {
-              times: currentSectors,
-              best: save.trackRecords[trackId]?.bestSectors ?? currentSectors,
-              deltas: sectorDeltas,
-              biggestLoss,
-            }
-          : null,
+      sectorReview: currentSectors.some((time) => time > 0)
+        ? {
+            times: currentSectors,
+            best: save.trackRecords[trackId]?.bestSectors ?? currentSectors,
+            deltas: sectorDeltas,
+            biggestLoss,
+          }
+        : null,
     });
   },
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen, screen: settingsOpen ? "settings" : "title" }),
+  setSettingsOpen: (settingsOpen) =>
+    set({ settingsOpen, screen: settingsOpen ? "settings" : "title" }),
   patchSettings: (partial) => {
     set(partial);
     writeSave(snapshot(get()));
@@ -479,12 +568,20 @@ export const useGame = create<GameState>((set, get) => ({
     const continuing = Boolean(s.cup && !s.cup.complete);
     const cup = continuing && s.cup ? s.cup : createCup(s.selectedVehicle, s.difficulty, s.cupPick);
     const round = currentRound(cup);
-    const scheduled = continuing || s.unlockAll || isTrackUnlocked(round.trackId, { ...snapshot(s), championship: cup }, false);
+    const scheduled =
+      continuing ||
+      s.unlockAll ||
+      isTrackUnlocked(round.trackId, { ...snapshot(s), championship: cup }, false);
     if (!scheduled) return;
     writeSave({ ...snapshot(s), championship: cup });
     set({
       cup,
-      raceContext: { trackId: round.trackId, vehicleId: cup.vehicleId, difficulty: cup.difficulty, cup: true },
+      raceContext: {
+        trackId: round.trackId,
+        vehicleId: cup.vehicleId,
+        difficulty: cup.difficulty,
+        cup: true,
+      },
       startNonce: s.startNonce + 1,
       course: "race",
       screen: "title",
@@ -498,12 +595,26 @@ export const useGame = create<GameState>((set, get) => ({
   },
   abandonCup: () => {
     const s = get();
-    set({ cup: null, raceContext: null, confirm: null, screen: "title", flow: "browse", menuNonce: s.menuNonce + 1 });
+    set({
+      cup: null,
+      raceContext: null,
+      confirm: null,
+      screen: "title",
+      flow: "browse",
+      menuNonce: s.menuNonce + 1,
+    });
     writeSave(snapshot(get()));
   },
   replaceCup: () => {
     const s = get();
-    set({ cup: null, raceContext: null, confirm: null, screen: "cars", flow: "cup", menuNonce: s.menuNonce + 1 });
+    set({
+      cup: null,
+      raceContext: null,
+      confirm: null,
+      screen: "cars",
+      flow: "cup",
+      menuNonce: s.menuNonce + 1,
+    });
     writeSave(snapshot(get()));
   },
   restartChampionship: () => {

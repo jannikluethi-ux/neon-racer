@@ -1,12 +1,29 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Gauge, House, Pause, Play, RotateCcw, Zap } from "lucide-react";
 import { formatRaceTime } from "@/game/math";
-import { mapSteeringWheelRotation, STEERING_WHEEL_LIMIT, touch } from "@/game/input";
+import { mapSteeringWheelRotation, STEERING_WHEEL_LIMIT, touch, zoneSteer } from "@/game/input";
 import { loadSave } from "@/game/save";
 import { useGame } from "@/game/store";
-import { cupById, currentRound, ordinal, playerStanding, pointsForPlace, racedSeconds, roundsOf, standings } from "@/game/championship";
+import {
+  cupById,
+  currentRound,
+  ordinal,
+  playerStanding,
+  pointsForPlace,
+  racedSeconds,
+  roundsOf,
+  standings,
+} from "@/game/championship";
 import { medalName } from "@/game/mastery";
-import { CarSelect, CupBrief, CupConfirm, CupDifficulty, CupHome, TitleScreen, TrackSelect } from "@/components/race-screens";
+import {
+  CarSelect,
+  CupBrief,
+  CupConfirm,
+  CupDifficulty,
+  CupHome,
+  TitleScreen,
+  TrackSelect,
+} from "@/components/race-screens";
 import { IntroVideo } from "@/components/intro-video";
 import { ProfileScreen } from "@/components/profile-screen";
 import { AI_CARS } from "@/game/tuning";
@@ -14,16 +31,20 @@ import { vehicleById } from "@/game/vehicle-def";
 import { bindPauseOnBackground, bindPauseOnHidden } from "@/game/pause-visibility";
 
 function hold(set: (down: boolean) => void) {
+  const mark = (el: HTMLButtonElement, down: boolean) => {
+    el.dataset.pressed = down ? "1" : "0";
+    set(down);
+  };
   return {
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(8);
-      set(true);
+      mark(e.currentTarget, true);
     },
-    onPointerUp: () => set(false),
-    onPointerCancel: () => set(false),
-    onLostPointerCapture: () => set(false),
+    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => mark(e.currentTarget, false),
+    onPointerCancel: (e: PointerEvent<HTMLButtonElement>) => mark(e.currentTarget, false),
+    onLostPointerCapture: (e: PointerEvent<HTMLButtonElement>) => mark(e.currentTarget, false),
   };
 }
 
@@ -32,33 +53,129 @@ const INTRO_SEEN_KEY = "neon-racer-intro-seen";
 function IntroOverlay({ onClose }: { onClose: () => void }) {
   return (
     <div className="intro-scrim">
-      <section className="glass intro-card" role="dialog" aria-modal="true" aria-labelledby="intro-title">
+      <section
+        className="glass intro-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="intro-title"
+      >
         <p className="eyebrow">Quick start</p>
         <h2 id="intro-title">How to play</h2>
         <ul className="intro-controls">
-          <li><span className="intro-glyph">↻</span><span><strong>Steer</strong><small>Drag around the wheel on the left.</small></span></li>
-          <li><span className="intro-glyph">GO</span><span><strong>Gas / brake</strong><small>Hold the right pedals. Brake always overrides auto-accelerate.</small></span></li>
-          <li><span className="intro-glyph"><Zap size={17} /></span><span><strong>Nitro</strong><small>Hold NITRO (Shift / B / N) for a burst.</small></span></li>
-          <li><span className="intro-glyph">HB</span><span><strong>Handbrake</strong><small>Hold DRIFT or press Space to slide through corners.</small></span></li>
-          <li><span className="intro-glyph"><Pause size={17} /></span><span><strong>Pause</strong><small>Tap Pause in the race or press P / Esc.</small></span></li>
-          <li><span className="intro-glyph"><Gauge size={17} /></span><span><strong>Auto-accelerate</strong><small>On by default on touch. Change it any time in Settings.</small></span></li>
+          <li>
+            <span className="intro-glyph">↔</span>
+            <span>
+              <strong>Steer</strong>
+              <small>
+                Hold the left zone. Left side turns left, right side turns right. Settings can show
+                a wheel.
+              </small>
+            </span>
+          </li>
+          <li>
+            <span className="intro-glyph">GO</span>
+            <span>
+              <strong>Gas / brake</strong>
+              <small>Hold the right pedals. Brake always overrides auto-accelerate.</small>
+            </span>
+          </li>
+          <li>
+            <span className="intro-glyph">
+              <Zap size={17} />
+            </span>
+            <span>
+              <strong>Nitro</strong>
+              <small>Hold NITRO (Shift / B / N) for a burst.</small>
+            </span>
+          </li>
+          <li>
+            <span className="intro-glyph">HB</span>
+            <span>
+              <strong>Handbrake</strong>
+              <small>Hold DRIFT or press Space to slide through corners.</small>
+            </span>
+          </li>
+          <li>
+            <span className="intro-glyph">
+              <Pause size={17} />
+            </span>
+            <span>
+              <strong>Pause</strong>
+              <small>Tap Pause in the race or press P / Esc.</small>
+            </span>
+          </li>
+          <li>
+            <span className="intro-glyph">
+              <Gauge size={17} />
+            </span>
+            <span>
+              <strong>Auto-accelerate</strong>
+              <small>On by default on touch. Change it any time in Settings.</small>
+            </span>
+          </li>
         </ul>
         <div className="intro-actions">
-          <button type="button" className="btn" onClick={onClose}>Skip intro</button>
-          <button type="button" className="btn btn-primary" onClick={onClose}>Got it</button>
+          <button type="button" className="btn" onClick={onClose}>
+            Skip intro
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            Got it
+          </button>
         </div>
       </section>
     </div>
   );
 }
 
-function TouchControls() {
+function ZoneSteer() {
+  const [side, setSide] = useState<"" | "left" | "right">("");
+  const release = () => {
+    touch.steer = 0;
+    setSide("");
+  };
+  const apply = (event: PointerEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const steer = zoneSteer(x, rect.width);
+    touch.steer = steer;
+    setSide(x < rect.width / 2 ? "left" : "right");
+  };
+  return (
+    <button
+      type="button"
+      className="steer-zones"
+      data-side={side}
+      aria-label="Steering zones. Hold the left side to turn left and the right side to turn right."
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        apply(event);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        event.preventDefault();
+        apply(event);
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+    >
+      <span>LEFT</span>
+      <span>RIGHT</span>
+    </button>
+  );
+}
+
+function WheelSteer() {
   const [wheelDegrees, setWheelDegrees] = useState(0);
   const startAngle = useRef<number | null>(null);
 
   const pointerAngle = (event: PointerEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return Math.atan2(event.clientY - (rect.top + rect.height / 2), event.clientX - (rect.left + rect.width / 2));
+    return Math.atan2(
+      event.clientY - (rect.top + rect.height / 2),
+      event.clientX - (rect.left + rect.width / 2),
+    );
   };
   const releaseWheel = () => {
     startAngle.current = null;
@@ -84,33 +201,48 @@ function TouchControls() {
   };
 
   return (
+    <button
+      type="button"
+      className="steering-wheel"
+      aria-label="Steering wheel. Drag around the rim to steer."
+      style={{ "--wheel-angle": `${wheelDegrees}deg` } as CSSProperties}
+      onPointerDown={onWheelDown}
+      onPointerMove={onWheelMove}
+      onPointerUp={releaseWheel}
+      onPointerCancel={releaseWheel}
+      onLostPointerCapture={releaseWheel}
+    >
+      <span className="wheel-shape" aria-hidden="true">
+        <i className="wheel-spoke wheel-spoke-top" />
+        <i className="wheel-spoke wheel-spoke-left" />
+        <i className="wheel-spoke wheel-spoke-right" />
+        <i className="wheel-hub" />
+      </span>
+      <span className="wheel-label">STEER</span>
+    </button>
+  );
+}
+
+function TouchControls() {
+  const steerStyle = useGame((s) => s.steerStyle);
+  return (
     <div className="touch-controls" aria-label="Touch driving controls">
-      <div className="steer-cluster">
+      <div className="steer-cluster">{steerStyle === "wheel" ? <WheelSteer /> : <ZoneSteer />}</div>
+      <div className="action-cluster">
         <button
           type="button"
-          className="steering-wheel"
-          aria-label="Steering wheel. Drag around the rim to steer."
-          style={{ "--wheel-angle": `${wheelDegrees}deg` } as CSSProperties}
-          onPointerDown={onWheelDown}
-          onPointerMove={onWheelMove}
-          onPointerUp={releaseWheel}
-          onPointerCancel={releaseWheel}
-          onLostPointerCapture={releaseWheel}
+          className="pad boost"
+          aria-label="Nitro"
+          {...hold((v) => (touch.boost = v))}
         >
-          <span className="wheel-shape" aria-hidden="true">
-            <i className="wheel-spoke wheel-spoke-top" />
-            <i className="wheel-spoke wheel-spoke-left" />
-            <i className="wheel-spoke wheel-spoke-right" />
-            <i className="wheel-hub" />
-          </span>
-          <span className="wheel-label">STEER</span>
-        </button>
-      </div>
-      <div className="action-cluster">
-        <button type="button" className="pad boost" aria-label="Nitro" {...hold((v) => (touch.boost = v))}>
           <Zap size={18} /> NITRO
         </button>
-        <button type="button" className="pad drift" aria-label="Handbrake" {...hold((v) => (touch.drift = v))}>
+        <button
+          type="button"
+          className="pad drift"
+          aria-label="Handbrake"
+          {...hold((v) => (touch.drift = v))}
+        >
           DRIFT
         </button>
         <button type="button" className="pad brake" {...hold((v) => (touch.brake = v))}>
@@ -132,6 +264,7 @@ export function NeonRacer() {
   const screen = useGame((s) => s.screen);
   const paused = useGame((s) => s.paused);
   const touchMode = useGame((s) => s.touch);
+  const steerStyle = useGame((s) => s.steerStyle);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [introOpen, setIntroOpen] = useState(false);
   const [videoIntro, setVideoIntro] = useState(true);
@@ -140,7 +273,8 @@ export function NeonRacer() {
 
   // Escape / P toggle pause during a race; auto-pause when the tab is hidden.
   useEffect(() => {
-    const racing = phase === "grid" || phase === "countdown" || phase === "racing" || phase === "finishing";
+    const racing =
+      phase === "grid" || phase === "countdown" || phase === "racing" || phase === "finishing";
     const onKeyDown = (e: KeyboardEvent) => {
       if (!racing) return;
       if (e.code === "Escape" || e.code === "KeyP") {
@@ -193,24 +327,31 @@ export function NeonRacer() {
     if (!canvas) return;
     let cleanup = () => {};
     let cancel = false;
-    const showFallback = (msg: string) => { if (!cancel) setEngineError(msg); };
+    const showFallback = (msg: string) => {
+      if (!cancel) setEngineError(msg);
+    };
     const onFallback = (ev: Event) => {
       const d = (ev as any).detail;
       showFallback(typeof d === "string" ? d : "Engine error.");
     };
     window.addEventListener("game-fallback", onFallback);
-    const onContextLost = (e: Event) => { e.preventDefault(); showFallback("WebGL context lost."); };
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      showFallback("WebGL context lost.");
+    };
     canvas.addEventListener("webglcontextlost", onContextLost);
-    void import("@/game/engine").then(({ startGame }) => {
-      if (cancel) return;
-      try {
-        cleanup = startGame(canvas, miniRef.current);
-      } catch (err: any) {
-        showFallback(err?.message || "Failed to initialize engine.");
-      }
-    }).catch((err: any) => {
-      showFallback(err?.message || "Failed to load engine.");
-    });
+    void import("@/game/engine")
+      .then(({ startGame }) => {
+        if (cancel) return;
+        try {
+          cleanup = startGame(canvas, miniRef.current);
+        } catch (err: any) {
+          showFallback(err?.message || "Failed to initialize engine.");
+        }
+      })
+      .catch((err: any) => {
+        showFallback(err?.message || "Failed to load engine.");
+      });
     return () => {
       cancel = true;
       cleanup();
@@ -222,63 +363,118 @@ export function NeonRacer() {
   const rootClass = `game-root${touchMode === "on" ? " touch-on" : ""}${touchMode === "off" ? " touch-off" : ""}`;
 
   return (
-    <div className={rootClass} data-phase={phase} data-compare={studio ? "1" : "0"}>
+    <div
+      className={rootClass}
+      data-phase={phase}
+      data-screen={screen}
+      data-steer={steerStyle}
+      data-compare={studio ? "1" : "0"}
+    >
       <canvas ref={canvasRef} className="game-canvas" />
-      {studio ? null : (<>
-      {engineError && (
-        <div style={{position:"fixed",inset:0,display:"flex",alignItems:"center",justifyContent:"center",backgroundColor:"rgba(0,0,0,0.85)",color:"#eee",zIndex:2147483647,padding:20,fontFamily:"system-ui,sans-serif",textAlign:"center"}}>
-          <div>
-            <p style={{marginBottom:"1em"}}>{engineError}</p>
-            <button type="button" onClick={() => window.location.reload()} style={{padding:"6px 14px",fontSize:"14px",cursor:"pointer"}}>Retry</button>
-          </div>
-        </div>
-      )}
-      {(phase === "menu" && screen === "title") && <TitleScreen onShowHowTo={() => setIntroOpen(true)} />}
-      {(phase === "menu" && screen === "cars") && <CarSelect />}
-      {(phase === "menu" && screen === "tracks") && <TrackSelect />}
-      {(phase === "menu" && screen === "settings") && <SettingsPanel onShowHowTo={() => setIntroOpen(true)} />}
-      {(phase === "menu" && screen === "profile") && <ProfileScreen />}
-      {(phase === "menu" && screen === "cup") && <CupHome />}
-      {(phase === "menu" && screen === "cup-diff") && <CupDifficulty />}
-      {(phase === "menu" && screen === "cup-brief") && <CupBrief />}
-      {(phase === "grid" || phase === "countdown" || phase === "racing" || phase === "finishing") && <Hud />}
-      {paused && (phase === "grid" || phase === "countdown" || phase === "racing" || phase === "finishing") && (
-        <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
-          <div className="glass menu-card pause-card">
-            <p className="eyebrow">Race</p>
-            <h1>PAUSED</h1>
-            <div className="stack">
-              <button type="button" className="btn btn-primary" onClick={() => useGame.getState().setPaused(false)}>
-                Resume
-              </button>
-              <button type="button" className="btn" onClick={() => useGame.getState().requestRestart()}>
-                <RotateCcw size={18} />
-                Restart
-              </button>
-              <button type="button" className="btn" onClick={() => useGame.getState().requestMenu("title")}>
-                <House size={18} />
-                Quit
-              </button>
+      <div className="menu-sky" aria-hidden="true" />
+      {studio ? null : (
+        <>
+          {engineError && (
+            <div
+              style={{
+                position: "fixed",
+                inset: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "rgba(0,0,0,0.85)",
+                color: "#eee",
+                zIndex: 2147483647,
+                padding: 20,
+                fontFamily: "system-ui,sans-serif",
+                textAlign: "center",
+              }}
+            >
+              <div>
+                <p style={{ marginBottom: "1em" }}>{engineError}</p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  style={{ padding: "6px 14px", fontSize: "14px", cursor: "pointer" }}
+                >
+                  Retry
+                </button>
+              </div>
             </div>
-            <p className="result-meta">Esc / P to resume · controllers: press pause</p>
-          </div>
-        </div>
+          )}
+          {phase === "menu" && screen === "title" && (
+            <TitleScreen onShowHowTo={() => setIntroOpen(true)} />
+          )}
+          {phase === "menu" && screen === "cars" && <CarSelect />}
+          {phase === "menu" && screen === "tracks" && <TrackSelect />}
+          {phase === "menu" && screen === "settings" && (
+            <SettingsPanel onShowHowTo={() => setIntroOpen(true)} />
+          )}
+          {phase === "menu" && screen === "profile" && <ProfileScreen />}
+          {phase === "menu" && screen === "cup" && <CupHome />}
+          {phase === "menu" && screen === "cup-diff" && <CupDifficulty />}
+          {phase === "menu" && screen === "cup-brief" && <CupBrief />}
+          {(phase === "grid" ||
+            phase === "countdown" ||
+            phase === "racing" ||
+            phase === "finishing") && <Hud />}
+          {paused &&
+            (phase === "grid" ||
+              phase === "countdown" ||
+              phase === "racing" ||
+              phase === "finishing") && (
+              <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Paused">
+                <div className="glass menu-card pause-card">
+                  <p className="eyebrow">Race</p>
+                  <h1>PAUSED</h1>
+                  <div className="stack">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => useGame.getState().setPaused(false)}
+                    >
+                      Resume
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => useGame.getState().requestRestart()}
+                    >
+                      <RotateCcw size={18} />
+                      Restart
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => useGame.getState().requestMenu("title")}
+                    >
+                      <House size={18} />
+                      Quit
+                    </button>
+                  </div>
+                  <p className="result-meta">Esc / P to resume · controllers: press pause</p>
+                </div>
+              </div>
+            )}
+          <MobileRaceHint phase={phase} />
+          {(phase === "grid" ||
+            phase === "countdown" ||
+            phase === "racing" ||
+            phase === "finishing") &&
+          import.meta.env.DEV ? (
+            <Telemetry />
+          ) : null}
+          {phase === "racing" && course === "pad" ? (
+            <p className="pad-legend">Straight · brake · hairpin · slalom · sweeper · power</p>
+          ) : null}
+          {phase === "results" && <Results />}
+          <CupConfirm />
+          <canvas ref={miniRef} className="minimap" width={288} height={216} />
+          <TouchControls />
+          {introOpen && <IntroOverlay onClose={closeIntro} />}
+          {videoIntro && <IntroVideo volume={volume} onDone={() => setVideoIntro(false)} />}
+        </>
       )}
-      <MobileRaceHint phase={phase} />
-      {(phase === "grid" || phase === "countdown" || phase === "racing" || phase === "finishing") &&
-      import.meta.env.DEV ? (
-        <Telemetry />
-      ) : null}
-      {phase === "racing" && course === "pad" ? (
-        <p className="pad-legend">Straight · brake · hairpin · slalom · sweeper · power</p>
-      ) : null}
-      {phase === "results" && <Results />}
-      <CupConfirm />
-      <canvas ref={miniRef} className="minimap" width={288} height={216} />
-      <TouchControls />
-      {introOpen && <IntroOverlay onClose={closeIntro} />}
-      {videoIntro && <IntroVideo volume={volume} onDone={() => setVideoIntro(false)} />}
-      </>)}
     </div>
   );
 }
@@ -287,7 +483,10 @@ function MobileRaceHint({ phase }: { phase: string }) {
   const [portrait, setPortrait] = useState(false);
   useEffect(() => {
     const query = window.matchMedia?.("(orientation: portrait)");
-    const update = () => setPortrait(Boolean(query?.matches && (navigator.maxTouchPoints > 0 || "ontouchstart" in window)));
+    const update = () =>
+      setPortrait(
+        Boolean(query?.matches && (navigator.maxTouchPoints > 0 || "ontouchstart" in window)),
+      );
     update();
     query?.addEventListener?.("change", update);
     window.addEventListener("resize", update);
@@ -301,7 +500,9 @@ function MobileRaceHint({ phase }: { phase: string }) {
     <>
       <div className="orientation-scrim" aria-hidden />
       <aside className="orientation-hint" aria-live="polite">
-        <span className="orientation-icon" aria-hidden>↔</span>
+        <span className="orientation-icon" aria-hidden>
+          ↔
+        </span>
         <strong>Landscape race mode</strong>
         <small>Rotate your phone for the full track view.</small>
       </aside>
@@ -314,6 +515,7 @@ function SettingsPanel({ onShowHowTo }: { onShowHowTo: () => void }) {
   const volume = useGame((s) => s.volume);
   const steerSens = useGame((s) => s.steerSens);
   const touchMode = useGame((s) => s.touch);
+  const steerStyle = useGame((s) => s.steerStyle);
   const autoAccelerate = useGame((s) => s.autoAccelerate);
   const difficulty = useGame((s) => s.difficulty);
   const patch = useGame((s) => s.patchSettings);
@@ -337,7 +539,10 @@ function SettingsPanel({ onShowHowTo }: { onShowHowTo: () => void }) {
             </button>
           ))}
         </div>
-        <p className="result-meta">Low hides decorative scenery and headlights. High sharpens reflections. Handling stays the same.</p>
+        <p className="result-meta">
+          Low hides decorative scenery and headlights. High sharpens reflections. Handling stays the
+          same.
+        </p>
       </label>
       <label className="field">
         <span>VOLUME {Math.round(volume * 100)}</span>
@@ -378,6 +583,31 @@ function SettingsPanel({ onShowHowTo }: { onShowHowTo: () => void }) {
         </div>
       </label>
       <label className="field">
+        <span className="seg-label">STEERING</span>
+        <div className="seg seg-2" role="group" aria-label="Steering style">
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={steerStyle === "zones"}
+            onClick={() => patch({ steerStyle: "zones" })}
+          >
+            Zones
+          </button>
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={steerStyle === "wheel"}
+            onClick={() => patch({ steerStyle: "wheel" })}
+          >
+            Wheel
+          </button>
+        </div>
+        <p className="result-meta">
+          Zones are the left and right touch areas. Wheel draws a steering wheel instead. Drift
+          stays its own button.
+        </p>
+      </label>
+      <label className="field">
         <span className="seg-label">TOUCH CONTROLS</span>
         <div className="seg" role="group" aria-label="Touch controls">
           {(["auto", "on", "off"] as const).map((mode) => (
@@ -405,10 +635,18 @@ function SettingsPanel({ onShowHowTo }: { onShowHowTo: () => void }) {
           onChange={(event) => patch({ autoAccelerate: event.currentTarget.checked })}
           aria-label="Auto-accelerate"
         />
-        <span className="switch-track" aria-hidden="true"><i /></span>
+        <span className="switch-track" aria-hidden="true">
+          <i />
+        </span>
       </label>
-      <button type="button" className="btn" onClick={onShowHowTo}>How to play</button>
-      <button type="button" className="btn btn-primary" onClick={() => useGame.getState().openScreen("title", "browse")}>
+      <button type="button" className="btn" onClick={onShowHowTo}>
+        How to play
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary"
+        onClick={() => useGame.getState().openScreen("title", "browse")}
+      >
         Back
       </button>
     </section>
@@ -451,7 +689,10 @@ function DriftIndicator() {
   const driftState = useGame((s) => s.telemetry.driftState);
   const active = driftState !== "GRIP";
   return (
-    <div className={`drift-readout${active ? " drift-active" : ""}`} aria-label={`Drift state ${driftState}`}>
+    <div
+      className={`drift-readout${active ? " drift-active" : ""}`}
+      aria-label={`Drift state ${driftState}`}
+    >
       <span className="drift-state">{active ? driftState : "GRIP"}</span>
     </div>
   );
@@ -489,14 +730,32 @@ function Hud() {
   return (
     <div className="hud">
       <div className="hud-actions" aria-label="Race controls">
-        <button type="button" className="btn" aria-label="Restart race" onClick={() => useGame.getState().requestRestart()}>
-          <RotateCcw size={17} /><span>Restart</span>
+        <button
+          type="button"
+          className="btn"
+          aria-label="Restart race"
+          onClick={() => useGame.getState().requestRestart()}
+        >
+          <RotateCcw size={17} />
+          <span>Restart</span>
         </button>
-        <button type="button" className="btn" aria-label={paused ? "Resume race" : "Pause race"} onClick={() => useGame.getState().togglePaused()}>
-          {paused ? <Play size={17} /> : <Pause size={17} />}<span>{paused ? "Resume" : "Pause"}</span>
+        <button
+          type="button"
+          className="btn"
+          aria-label={paused ? "Resume race" : "Pause race"}
+          onClick={() => useGame.getState().togglePaused()}
+        >
+          {paused ? <Play size={17} /> : <Pause size={17} />}
+          <span>{paused ? "Resume" : "Pause"}</span>
         </button>
-        <button type="button" className="btn" aria-label="Return home" onClick={() => useGame.getState().requestMenu("title")}>
-          <House size={17} /><span>Home</span>
+        <button
+          type="button"
+          className="btn"
+          aria-label="Return home"
+          onClick={() => useGame.getState().requestMenu("title")}
+        >
+          <House size={17} />
+          <span>Home</span>
         </button>
       </div>
       <div className="hud-top">
@@ -505,7 +764,10 @@ function Hud() {
           <p className="hud-value">{course === "pad" ? "PAD" : `${position} / ${racers}`}</p>
           <GapList />
         </div>
-        <section className="speedometer" aria-label={`Speed ${Math.round(speed)} kilometres per hour, gear ${gear}`}>
+        <section
+          className="speedometer"
+          aria-label={`Speed ${Math.round(speed)} kilometres per hour, gear ${gear}`}
+        >
           <div className="speedometer-heading">
             <span className="hud-label">SPEED</span>
             <span className="speed-gear">G{gear}</span>
@@ -513,13 +775,26 @@ function Hud() {
           <div className="speed-dial">
             <svg viewBox="0 0 128 76" aria-hidden="true">
               <path className="speed-arc-track" d="M18 65 A46 46 0 0 1 110 65" pathLength="100" />
-              <path className="speed-arc-fill" d="M18 65 A46 46 0 0 1 110 65" pathLength="100" style={{ strokeDashoffset: `${100 - speedFill * 100}` }} />
+              <path
+                className="speed-arc-fill"
+                d="M18 65 A46 46 0 0 1 110 65"
+                pathLength="100"
+                style={{ strokeDashoffset: `${100 - speedFill * 100}` }}
+              />
             </svg>
-            <div className="speed-readout"><strong>{Math.round(speed)}</strong><span>km/h</span></div>
+            <div className="speed-readout">
+              <strong>{Math.round(speed)}</strong>
+              <span>km/h</span>
+            </div>
           </div>
           <div className={`nitro-readout${boosting ? " nitro-active" : ""}`}>
-            <span className="nitro-state"><Zap size={14} />{boosting ? "BOOST LIVE" : boost > 0.08 ? "NITRO READY" : "RECHARGING"}</span>
-            <span className="nitro-bar"><i style={{ width: `${Math.round(boost * 100)}%` }} /></span>
+            <span className="nitro-state">
+              <Zap size={14} />
+              {boosting ? "BOOST LIVE" : boost > 0.08 ? "NITRO READY" : "RECHARGING"}
+            </span>
+            <span className="nitro-bar">
+              <i style={{ width: `${Math.round(boost * 100)}%` }} />
+            </span>
           </div>
           <DriftIndicator />
         </section>
@@ -528,7 +803,9 @@ function Hud() {
             <p className="hud-label">LAP</p>
             <p className="hud-value">{course === "pad" ? "—" : `${lap} / ${laps}`}</p>
             <p className="hud-label time-gap">TIME</p>
-            <p className="hud-value hud-time">{showClock ? formatRaceTime(raceTime) : "0:00.000"}</p>
+            <p className="hud-value hud-time">
+              {showClock ? formatRaceTime(raceTime) : "0:00.000"}
+            </p>
             {course === "race" && showClock ? (
               <p className="hud-split">
                 LAP {formatRaceTime(lapTime)}
@@ -536,18 +813,27 @@ function Hud() {
               </p>
             ) : null}
             {course === "race" && showClock ? (
-              <p className={sectorDelta != null && sectorDelta > 0.05 ? "hud-split sector-behind" : "hud-split sector-ahead"}>
+              <p
+                className={
+                  sectorDelta != null && sectorDelta > 0.05
+                    ? "hud-split sector-behind"
+                    : "hud-split sector-ahead"
+                }
+              >
                 S{sectorIndex + 1} {formatRaceTime(sectorTime)}
                 {sectorBest != null ? ` · ${formatSectorDelta(sectorDelta ?? 0)}` : " · NEW"}
               </p>
             ) : null}
             {cupLive ? (
               <p className="hud-split">
-                {(cupById(cupLive.id)?.name ?? "CUP").toUpperCase()} · ROUND {cupLive.round + 1} / {roundsOf(cupLive).length}
+                {(cupById(cupLive.id)?.name ?? "CUP").toUpperCase()} · ROUND {cupLive.round + 1} /{" "}
+                {roundsOf(cupLive).length}
                 {cupPlace ? ` · ${ordinal(cupPlace.place)}` : ""}
               </p>
             ) : null}
-            {raceContext?.daily ? <p className="hud-split daily-live">DAILY RUN · TODAY&apos;S EVENT</p> : null}
+            {raceContext?.daily ? (
+              <p className="hud-split daily-live">DAILY RUN · TODAY&apos;S EVENT</p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -573,7 +859,7 @@ function Telemetry() {
         G{t.gear} RPM {Math.round(t.rpm * 100)}%
       </p>
       <p>
-        SLIP {((t.slipAngle * 180) / Math.PI).toFixed(1)}°  YAW {t.yawRate.toFixed(2)}
+        SLIP {((t.slipAngle * 180) / Math.PI).toFixed(1)}° YAW {t.yawRate.toFixed(2)}
       </p>
       <p>
         LONG {t.longVel.toFixed(1)} LAT {t.latVel.toFixed(1)}
@@ -582,7 +868,8 @@ function Telemetry() {
         SLIP L {t.longSlip.toFixed(2)} F {t.latSlip.toFixed(2)} R {t.rearUse.toFixed(2)}
       </p>
       <p>
-        GRIP F {Math.round(t.frontUse * 100)}% R {Math.round(t.rearUse * 100)}% LONG {Math.round(t.longUse * 100)}%
+        GRIP F {Math.round(t.frontUse * 100)}% R {Math.round(t.rearUse * 100)}% LONG{" "}
+        {Math.round(t.longUse * 100)}%
       </p>
       <p>
         LOAD F {t.frontLoad.toFixed(2)} R {t.rearLoad.toFixed(2)}
@@ -599,11 +886,12 @@ function Telemetry() {
         {t.aiName || "AI"} {t.aiState} TGT {t.aiTarget.toFixed(0)} BRK {t.aiBrakeDist.toFixed(0)}m
       </p>
       <p>
-        THR {t.aiThrottle.toFixed(2)} BRK {t.aiBrake.toFixed(2)} STR {t.aiSteer.toFixed(2)} WP {t.aiNode}
+        THR {t.aiThrottle.toFixed(2)} BRK {t.aiBrake.toFixed(2)} STR {t.aiSteer.toFixed(2)} WP{" "}
+        {t.aiNode}
       </p>
       <p>
-        ERR {t.aiLineError.toFixed(2)} SLIP {t.aiSlip.toFixed(1)}° F {Math.round(t.aiFront * 100)}% R{" "}
-        {Math.round(t.aiRear * 100)}%{t.aiNitro ? " NITRO" : ""}
+        ERR {t.aiLineError.toFixed(2)} SLIP {t.aiSlip.toFixed(1)}° F {Math.round(t.aiFront * 100)}%
+        R {Math.round(t.aiRear * 100)}%{t.aiNitro ? " NITRO" : ""}
         {t.falseStart ? " FALSE" : ""}
       </p>
     </aside>
@@ -629,9 +917,14 @@ function ProgressNote() {
         {medalName(summary.medal)} — {summary.reason}
       </p>
       {personalBest ? <p className="best-line pb-flash">New personal best</p> : null}
-      {summary.previousRace != null ? <p className="result-meta">Previous best {formatRaceTime(summary.previousRace)}</p> : null}
+      {summary.previousRace != null ? (
+        <p className="result-meta">Previous best {formatRaceTime(summary.previousRace)}</p>
+      ) : null}
       <p className="result-meta">
-        {summary.trackName} {summary.improvedMedal ? `${medalName(summary.trackMedal)} achieved` : `best ${medalName(summary.trackMedal)}`}
+        {summary.trackName}{" "}
+        {summary.improvedMedal
+          ? `${medalName(summary.trackMedal)} achieved`
+          : `best ${medalName(summary.trackMedal)}`}
         {" · "}
         {summary.vehicleName} +1 race
         {summary.won ? " · +1 win" : summary.podium ? " · +1 podium" : ""}
@@ -657,10 +950,13 @@ function SectorReview() {
       <p className="section-label">SECTOR REVIEW</p>
       {review.biggestLoss ? (
         <p className="best-line sector-loss">
-          Biggest time loss: S{review.biggestLoss.index + 1} +{review.biggestLoss.seconds.toFixed(2)}s
+          Biggest time loss: S{review.biggestLoss.index + 1} +
+          {review.biggestLoss.seconds.toFixed(2)}s
         </p>
       ) : (
-        <p className="best-line sector-ahead">Every recorded sector matched or beat your previous line.</p>
+        <p className="best-line sector-ahead">
+          Every recorded sector matched or beat your previous line.
+        </p>
       )}
       <div className="sector-grid">
         {review.times.map((time, index) => {
@@ -691,20 +987,28 @@ function Results() {
   const mine = cupRace ? playerStanding(cup) : null;
   const earned = player ? pointsForPlace(player.place) : 0;
   const bestLabel =
-    personalBest === "both" ? "Best lap and best race" : personalBest === "lap" ? "Best lap" : personalBest === "race" ? "Best race" : "Race over";
+    personalBest === "both"
+      ? "Best lap and best race"
+      : personalBest === "lap"
+        ? "Best lap"
+        : personalBest === "race"
+          ? "Best race"
+          : "Race over";
   const next = cupRace && !cup.complete ? currentRound(cup) : null;
 
   if (cupRace && cup.complete) {
     return (
       <section className="glass results-card">
-        <p className="eyebrow">{(cupById(cup.id)?.name ?? "Championship")} complete</p>
+        <p className="eyebrow">{cupById(cup.id)?.name ?? "Championship"} complete</p>
         <h2>{mine ? `${ordinal(mine.place).toUpperCase()} PLACE` : "Final"}</h2>
         <p className="lede">
           {mine?.name} · {mine?.points ?? 0} points
         </p>
         <p className="best-line">
           {mine?.wins ?? 0} {mine?.wins === 1 ? "win" : "wins"}
-          {mine && racedSeconds(mine.time) != null ? ` · ${formatRaceTime(racedSeconds(mine.time)!)} total` : ""}
+          {mine && racedSeconds(mine.time) != null
+            ? ` · ${formatRaceTime(racedSeconds(mine.time)!)} total`
+            : ""}
           {mine?.bestLap != null ? ` · best lap ${formatRaceTime(mine.bestLap)}` : ""}
         </p>
         {freshUnlock ? <p className="best-line">Unlocked: {freshUnlock}.</p> : null}
@@ -730,7 +1034,11 @@ function Results() {
           })}
         </div>
         <div className="stack results-actions">
-          <button type="button" className="btn btn-primary" onClick={() => useGame.getState().restartChampionship()}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => useGame.getState().restartChampionship()}
+          >
             Restart championship
           </button>
           <button type="button" className="btn" onClick={() => useGame.getState().requestMenu()}>
@@ -743,22 +1051,31 @@ function Results() {
 
   return (
     <section className="glass results-card">
-       <p className="eyebrow">{raceContext?.daily ? "Daily run" : cupRace ? "Race result" : bestLabel}</p>
+      <p className="eyebrow">
+        {raceContext?.daily ? "Daily run" : cupRace ? "Race result" : bestLabel}
+      </p>
       <h2>{player ? ordinal(player.place) : "Finish"}</h2>
-      {player?.time != null ? <p className="lede">{formatRaceTime(player.time)}</p> : <p className="lede">DNF</p>}
+      {player?.time != null ? (
+        <p className="lede">{formatRaceTime(player.time)}</p>
+      ) : (
+        <p className="lede">DNF</p>
+      )}
       <p className="best-line">
         {laps} laps
         {player?.bestLap != null ? ` · best lap ${formatRaceTime(player.bestLap)}` : ""}
         {player?.avg != null ? ` · avg ${Math.round(player.avg)} km/h` : ""}
         {player ? ` · nitro ${player.nitro}` : ""}
       </p>
-      {raceContext?.daily ? <p className="result-meta">Today&apos;s event is logged to your circuit record.</p> : null}
+      {raceContext?.daily ? (
+        <p className="result-meta">Today&apos;s event is logged to your circuit record.</p>
+      ) : null}
       {freshUnlock ? <p className="best-line">Unlocked: {freshUnlock}.</p> : null}
       <ProgressNote />
       <SectorReview />
       {cupRace && mine ? (
         <p className="best-line">
-          +{earned} championship {earned === 1 ? "point" : "points"} · {ordinal(mine.place)} — {mine.points} pts
+          +{earned} championship {earned === 1 ? "point" : "points"} · {ordinal(mine.place)} —{" "}
+          {mine.points} pts
         </p>
       ) : null}
       <div>
@@ -792,25 +1109,45 @@ function Results() {
       </div>
       <div className="stack results-actions">
         {cupRace && next ? (
-          <button type="button" className="btn btn-primary" onClick={() => useGame.getState().beginCupRound()}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => useGame.getState().beginCupRound()}
+          >
             Next — {next.title}
           </button>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={() => useGame.getState().requestRestart()}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => useGame.getState().requestRestart()}
+          >
             <RotateCcw size={18} />
             Retry
           </button>
         )}
         {cupRace ? (
-          <button type="button" className="btn" onClick={() => useGame.getState().askConfirm("quit")}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => useGame.getState().askConfirm("quit")}
+          >
             Quit championship
           </button>
         ) : (
           <>
-            <button type="button" className="btn" onClick={() => useGame.getState().requestMenu("cars")}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => useGame.getState().requestMenu("cars")}
+            >
               Change car
             </button>
-            <button type="button" className="btn" onClick={() => useGame.getState().requestMenu("tracks")}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => useGame.getState().requestMenu("tracks")}
+            >
               Change track
             </button>
             <button type="button" className="btn" onClick={() => useGame.getState().requestMenu()}>

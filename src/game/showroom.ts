@@ -25,7 +25,14 @@ export type Showroom = {
   dispose: () => void;
 };
 
-export type ShowroomCarBox = { id: string; focus: boolean; x: number; y: number; width: number; height: number };
+export type ShowroomCarBox = {
+  id: string;
+  focus: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 export type ShowroomFrame = {
   dt: number;
@@ -82,10 +89,35 @@ function canvasFloor(): THREE.CanvasTexture {
   return tex;
 }
 
+function menuBackdrop(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 256;
+  const g = c.getContext("2d");
+  if (g) {
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, "#07091a");
+    grad.addColorStop(0.42, "#161038");
+    grad.addColorStop(0.68, "#ff3dce");
+    grad.addColorStop(0.82, "#2ee6ff");
+    grad.addColorStop(1, "#101828");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 512, 256);
+    g.fillStyle = "#ffffff";
+    for (let i = 0; i < 70; i++) {
+      g.globalAlpha = 0.35 + (i % 4) * 0.1;
+      g.fillRect((i * 67) % 512, (i * 41) % 120, i % 9 === 0 ? 2 : 1, i % 9 === 0 ? 2 : 1);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x070b10);
-  scene.fog = new THREE.FogExp2(0x070b10, 0.028);
+  scene.background = new THREE.Color(0x101828);
+  scene.fog = new THREE.FogExp2(0x12182c, 0.014);
   const env: BuiltEnvironment = buildEnvironment(renderer, themeFor("apex"));
   scene.environment = env.texture;
   scene.environmentIntensity = 1.12;
@@ -108,7 +140,11 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
 
   const shell = new THREE.Group();
   scene.add(shell);
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x10141b, roughness: 0.72, metalness: 0.18 });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x10141b,
+    roughness: 0.72,
+    metalness: 0.18,
+  });
   const back = new THREE.Mesh(new THREE.BoxGeometry(20, 5.2, 0.28), wallMat);
   back.position.set(0, 2.5, -8.2);
   back.receiveShadow = true;
@@ -119,7 +155,15 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
   shell.add(back, left, right);
 
   const neonMats: THREE.MeshStandardMaterial[] = [];
-  const neon = (x: number, y: number, z: number, w: number, h: number, d: number, color: number) => {
+  const neon = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    color: number,
+  ) => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0x050608,
       emissive: color,
@@ -135,6 +179,13 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
   neon(0, 0.18, -8.02, 8.5, 0.045, 0.04, 0xff3dce);
   neon(-9.04, 2.4, -3.2, 0.05, 0.05, 6.5, 0x2ee6ff);
   neon(9.04, 1.6, -3.2, 0.05, 0.05, 6.5, 0xff3dce);
+
+  const backdrop = new THREE.Mesh(
+    new THREE.PlaneGeometry(18.4, 4.7),
+    new THREE.MeshBasicMaterial({ map: menuBackdrop(), toneMapped: false }),
+  );
+  backdrop.position.set(0, 2.45, -7.86);
+  shell.add(backdrop);
 
   const hemi = new THREE.HemisphereLight(0x8eb4cc, 0x0a0c10, 0.42);
   const key = new THREE.DirectionalLight(0xf4f7fb, 2.6);
@@ -198,7 +249,11 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (let i = 0; i < 8; i++) {
-        corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+        corner.set(
+          i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y,
+          i & 4 ? box.max.z : box.min.z,
+        );
         corner.project(camera);
         const sx = ((corner.x + 1) / 2) * viewport.width;
         const sy = ((1 - corner.y) / 2) * viewport.height;
@@ -217,21 +272,35 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
   const update = (frame: ShowroomFrame) => {
     const dt = Math.min(0.2, Math.max(0, frame.dt));
     clock.t += dt;
-    const lineup = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("lineup") === "1";
+    const lineup =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("lineup") === "1";
     const carsOpen = frame.screen === "cars";
     const tracksOpen = frame.screen === "tracks";
     const venueTarget = tracksOpen ? 1 : 0;
     showcase.venue = frame.reduced ? venueTarget : ease(showcase.venue, venueTarget, dt, 5.5);
     const venue = showcase.venue;
 
-    if (showcase.dragging !== "car") showcase.car = ease(showcase.car, showcase.carTarget, dt, frame.reduced ? 14 : 8);
-    if (showcase.dragging !== "track") showcase.track = ease(showcase.track, showcase.trackTarget, dt, frame.reduced ? 14 : 8);
+    if (showcase.dragging !== "car")
+      showcase.car = ease(showcase.car, showcase.carTarget, dt, frame.reduced ? 14 : 8);
+    if (showcase.dragging !== "track")
+      showcase.track = ease(showcase.track, showcase.trackTarget, dt, frame.reduced ? 14 : 8);
 
-    const selected = Math.max(0, VEHICLES.findIndex((car) => car.id === frame.vehicleId));
+    const selected = Math.max(
+      0,
+      VEHICLES.findIndex((car) => car.id === frame.vehicleId),
+    );
     const focusIndex = carsOpen ? wrapIndex(showcase.car, views.length) : selected;
     const spread = carsOpen && showcase.view === "front";
     views.forEach((view, index) => {
-      const delta = lineup && carsOpen ? index - (views.length - 1) / 2 : spread ? wrapDelta(index, showcase.car, views.length) : index === focusIndex ? 0 : 4;
+      const delta =
+        lineup && carsOpen
+          ? index - (views.length - 1) / 2
+          : spread
+            ? wrapDelta(index, showcase.car, views.length)
+            : index === focusIndex
+              ? 0
+              : 4;
       const ad = Math.abs(delta);
       view.root.visible = lineup && carsOpen ? true : spread ? ad < 1.65 : index === focusIndex;
       const scale = lineup && carsOpen ? 0.78 : carsOpen ? 1 - Math.min(1, ad) * 0.38 : 1;
@@ -281,7 +350,9 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
     framing.fov = ease(framing.fov, want.fov, dt, frameRate);
     framing.distScale = ease(framing.distScale, want.distScale, dt, frameRate);
     const zoom = showcase.zoom * framing.distScale;
-    const az = VIEW_AZ[showcase.view] + (frame.reduced || showcase.dragging ? 0 : Math.sin(clock.t * 0.35) * 0.05);
+    const az =
+      VIEW_AZ[showcase.view] +
+      (frame.reduced || showcase.dragging ? 0 : Math.sin(clock.t * 0.35) * 0.05);
     // Side walls are at x = ±9.2 and the back wall at z = -8.2. A 9.8 m orbit
     // put the Side and Rear cameras outside the shell, so those views were black.
     const viewDist = showcase.view === "side" ? 7.15 : showcase.view === "rear" ? 7.0 : 9.6;
@@ -314,7 +385,14 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
     }
     // Keep the cars centred in the part of the screen the info panel leaves free.
     if (Math.abs(framing.offsetX) > 0.5 || Math.abs(framing.offsetY) > 0.5) {
-      camera.setViewOffset(viewport.width, viewport.height, -framing.offsetX, -framing.offsetY, viewport.width, viewport.height);
+      camera.setViewOffset(
+        viewport.width,
+        viewport.height,
+        -framing.offsetX,
+        -framing.offsetY,
+        viewport.width,
+        viewport.height,
+      );
       viewOffsetOn = true;
     } else if (viewOffsetOn) {
       camera.clearViewOffset();
@@ -336,7 +414,8 @@ export function createShowroom(renderer: THREE.WebGLRenderer): Showroom {
     }
     shell.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
-      if (mesh.geometry && mesh.geometry !== back.geometry && mesh.geometry !== left.geometry) mesh.geometry.dispose();
+      if (mesh.geometry && mesh.geometry !== back.geometry && mesh.geometry !== left.geometry)
+        mesh.geometry.dispose();
     });
     key.shadow.map?.dispose();
     key.shadow.map = null;
