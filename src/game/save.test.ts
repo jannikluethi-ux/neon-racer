@@ -33,15 +33,7 @@ describe("save system", () => {
 
   it("clamps settings to allowed ranges", () => {
     const save = normalizeSave({
-      settings: {
-        quality: "medium",
-        volume: 2,
-        steerSens: 0,
-        touch: "auto",
-        steerStyle: "zones",
-        autoAccelerate: false,
-        difficulty: "normal",
-      },
+      settings: { quality: "medium", volume: 2, steerSens: 0, touch: "auto", steerStyle: "zones", autoAccelerate: false, difficulty: "normal" },
     } as Partial<SaveData>);
     assert.equal(save.settings.volume, 1);
     assert.equal(save.settings.steerSens, 0.6);
@@ -55,14 +47,7 @@ describe("save system", () => {
 
   it("ignores championships with unknown cup ids", () => {
     const save = normalizeSave({
-      championship: {
-        id: "fake-cup",
-        vehicleId: "vector",
-        difficulty: "normal",
-        round: 0,
-        results: [],
-        complete: false,
-      },
+      championship: { id: "fake-cup", vehicleId: "vector", difficulty: "normal", round: 0, results: [], complete: false },
     } as Partial<SaveData>);
     assert.equal(save.championship, null);
   });
@@ -120,12 +105,7 @@ describe("save system", () => {
       distance: 0,
       cup: null,
     };
-    const summary = applyProgress(save, fact, {
-      newLap: false,
-      newRace: false,
-      previousLap: null,
-      previousRace: null,
-    });
+    const summary = applyProgress(save, fact, { newLap: false, newRace: false, previousLap: null, previousRace: null });
     assert.equal(summary, null);
     assert.equal(save.career.races, 0);
   });

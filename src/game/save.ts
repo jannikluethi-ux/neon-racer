@@ -113,9 +113,7 @@ function cleanCup(value: unknown): ActiveChampionship | null {
   if (!def) return null;
   const vehicleIds = VEHICLES.map((car) => car.id);
   const difficulty: AiDifficulty =
-    row.difficulty === "easy" || row.difficulty === "hard" || row.difficulty === "normal"
-      ? row.difficulty
-      : "normal";
+    row.difficulty === "easy" || row.difficulty === "hard" || row.difficulty === "normal" ? row.difficulty : "normal";
   const vehicleId = cleanId(row.vehicleId, vehicleIds, "vector");
   const results: CupRoundResult[] = [];
   if (Array.isArray(row.results)) {
@@ -126,27 +124,16 @@ function cleanCup(value: unknown): ActiveChampionship | null {
       if (!expected || round.trackId !== expected.trackId) break;
       const finishers = Array.isArray(round.finishers)
         ? round.finishers
-            .filter(
-              (finisher) =>
-                finisher && typeof finisher === "object" && typeof finisher.id === "string",
-            )
+            .filter((finisher) => finisher && typeof finisher === "object" && typeof finisher.id === "string")
             .map((finisher) => ({
               id: finisher.id,
               name: typeof finisher.name === "string" ? finisher.name : finisher.id,
               place: typeof finisher.place === "number" ? finisher.place : 0,
               time: typeof finisher.time === "number" && finisher.time > 0 ? finisher.time : null,
-              bestLap:
-                typeof finisher.bestLap === "number" && finisher.bestLap > 0
-                  ? finisher.bestLap
-                  : null,
+              bestLap: typeof finisher.bestLap === "number" && finisher.bestLap > 0 ? finisher.bestLap : null,
             }))
         : [];
-      results.push({
-        round: results.length,
-        trackId: expected.trackId,
-        title: expected.title,
-        finishers,
-      });
+      results.push({ round: results.length, trackId: expected.trackId, title: expected.title, finishers });
       if (results.length >= def.rounds.length) break;
     }
   }
@@ -171,8 +158,7 @@ function cleanTrackMastery(value: unknown): TrackMastery {
     races: typeof row.races === "number" && row.races > 0 ? Math.floor(row.races) : 0,
     wins: typeof row.wins === "number" && row.wins > 0 ? Math.floor(row.wins) : 0,
     podiums: typeof row.podiums === "number" && row.podiums > 0 ? Math.floor(row.podiums) : 0,
-    bestPlace:
-      typeof row.bestPlace === "number" && row.bestPlace > 0 ? Math.floor(row.bestPlace) : null,
+    bestPlace: typeof row.bestPlace === "number" && row.bestPlace > 0 ? Math.floor(row.bestPlace) : null,
     distance: typeof row.distance === "number" && row.distance > 0 ? row.distance : 0,
     medal: cleanMedal(row.medal),
   };
@@ -181,33 +167,24 @@ function cleanTrackMastery(value: unknown): TrackMastery {
 function cleanCarMastery(value: unknown): CarMastery {
   const row = value && typeof value === "object" ? (value as Partial<CarMastery>) : {};
   const trackIds = new Set(TRACKS.map((track) => track.id));
-  const won = Array.isArray(row.tracksWon)
-    ? row.tracksWon.filter((id) => typeof id === "string" && trackIds.has(id))
-    : [];
+  const won = Array.isArray(row.tracksWon) ? row.tracksWon.filter((id) => typeof id === "string" && trackIds.has(id)) : [];
   return {
     races: typeof row.races === "number" && row.races > 0 ? Math.floor(row.races) : 0,
     wins: typeof row.wins === "number" && row.wins > 0 ? Math.floor(row.wins) : 0,
     podiums: typeof row.podiums === "number" && row.podiums > 0 ? Math.floor(row.podiums) : 0,
-    bestPlace:
-      typeof row.bestPlace === "number" && row.bestPlace > 0 ? Math.floor(row.bestPlace) : null,
+    bestPlace: typeof row.bestPlace === "number" && row.bestPlace > 0 ? Math.floor(row.bestPlace) : null,
     bestRace: typeof row.bestRace === "number" && row.bestRace > 0 ? row.bestRace : null,
     bestLap: typeof row.bestLap === "number" && row.bestLap > 0 ? row.bestLap : null,
     distance: typeof row.distance === "number" && row.distance > 0 ? row.distance : 0,
     tracksWon: [...new Set(won)],
-    championships:
-      typeof row.championships === "number" && row.championships > 0
-        ? Math.floor(row.championships)
-        : 0,
+    championships: typeof row.championships === "number" && row.championships > 0 ? Math.floor(row.championships) : 0,
   };
 }
 
 function cleanCareer(value: unknown): CareerStats {
   const row = value && typeof value === "object" ? (value as Partial<CareerStats>) : {};
   const cups = new Set(["neon-cup", "neon-cup-2"]);
-  const list = (input: unknown) =>
-    Array.isArray(input)
-      ? [...new Set(input.filter((id) => typeof id === "string" && cups.has(id)))]
-      : [];
+  const list = (input: unknown) => (Array.isArray(input) ? [...new Set(input.filter((id) => typeof id === "string" && cups.has(id)))] : []);
   return {
     races: typeof row.races === "number" && row.races > 0 ? Math.floor(row.races) : 0,
     wins: typeof row.wins === "number" && row.wins > 0 ? Math.floor(row.wins) : 0,
@@ -224,25 +201,19 @@ function cleanCareer(value: unknown): CareerStats {
 }
 
 function cleanChallenges(value: unknown): Record<string, ChallengeProgress> {
-  const row =
-    value && typeof value === "object" ? (value as Record<string, Partial<ChallengeProgress>>) : {};
+  const row = value && typeof value === "object" ? (value as Record<string, Partial<ChallengeProgress>>) : {};
   const out: Record<string, ChallengeProgress> = {};
   for (const [id, item] of Object.entries(row)) {
     if (!item || typeof item !== "object") continue;
     const current = typeof item.current === "number" && item.current > 0 ? item.current : 0;
-    const completedAt =
-      typeof item.completedAt === "number" && item.completedAt >= 0 ? item.completedAt : null;
+    const completedAt = typeof item.completedAt === "number" && item.completedAt >= 0 ? item.completedAt : null;
     if (current > 0 || completedAt != null) out[id] = { current, completedAt };
   }
   return out;
 }
 
-function cleanMasteryMaps(
-  tracksIn: unknown,
-  carsIn: unknown,
-): { trackMastery: Record<string, TrackMastery>; carMastery: Record<string, CarMastery> } {
-  const tracks =
-    tracksIn && typeof tracksIn === "object" ? (tracksIn as Record<string, unknown>) : {};
+function cleanMasteryMaps(tracksIn: unknown, carsIn: unknown): { trackMastery: Record<string, TrackMastery>; carMastery: Record<string, CarMastery> } {
+  const tracks = tracksIn && typeof tracksIn === "object" ? (tracksIn as Record<string, unknown>) : {};
   const cars = carsIn && typeof carsIn === "object" ? (carsIn as Record<string, unknown>) : {};
   const trackMastery: Record<string, TrackMastery> = {};
   const carMastery: Record<string, CarMastery> = {};
@@ -253,8 +224,7 @@ function cleanMasteryMaps(
 
 function cleanRecord(value: unknown): TrackRecord {
   const row = value && typeof value === "object" ? (value as Partial<TrackRecord>) : {};
-  const car = (id: unknown) =>
-    typeof id === "string" && VEHICLES.some((item) => item.id === id) ? id : null;
+  const car = (id: unknown) => (typeof id === "string" && VEHICLES.some((item) => item.id === id) ? id : null);
   const bestSectors = Array.from({ length: 4 }, (_, index) => {
     const value = Array.isArray(row.bestSectors) ? row.bestSectors[index] : undefined;
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
@@ -272,28 +242,18 @@ function cleanRecord(value: unknown): TrackRecord {
 
 function cleanSettings(value: unknown, fallback: SaveSettings): SaveSettings {
   const row = value && typeof value === "object" ? (value as Partial<SaveSettings>) : {};
-  const quality: Quality =
-    row.quality === "low" || row.quality === "high" || row.quality === "medium"
-      ? row.quality
-      : fallback.quality;
-  const touch: TouchMode =
-    row.touch === "on" || row.touch === "off" || row.touch === "auto" ? row.touch : fallback.touch;
+  const quality: Quality = row.quality === "low" || row.quality === "high" || row.quality === "medium" ? row.quality : fallback.quality;
+  const touch: TouchMode = row.touch === "on" || row.touch === "off" || row.touch === "auto" ? row.touch : fallback.touch;
   const steerStyle: SteerStyle = row.steerStyle === "wheel" ? "wheel" : "zones";
   const difficulty: AiDifficulty =
-    row.difficulty === "easy" || row.difficulty === "hard" || row.difficulty === "normal"
-      ? row.difficulty
-      : fallback.difficulty;
+    row.difficulty === "easy" || row.difficulty === "hard" || row.difficulty === "normal" ? row.difficulty : fallback.difficulty;
   return {
     quality,
     volume: typeof row.volume === "number" ? Math.min(1, Math.max(0, row.volume)) : fallback.volume,
-    steerSens:
-      typeof row.steerSens === "number"
-        ? Math.min(1.4, Math.max(0.6, row.steerSens))
-        : fallback.steerSens,
+    steerSens: typeof row.steerSens === "number" ? Math.min(1.4, Math.max(0.6, row.steerSens)) : fallback.steerSens,
     touch,
     steerStyle,
-    autoAccelerate:
-      typeof row.autoAccelerate === "boolean" ? row.autoAccelerate : fallback.autoAccelerate,
+    autoAccelerate: typeof row.autoAccelerate === "boolean" ? row.autoAccelerate : fallback.autoAccelerate,
     difficulty,
   };
 }
@@ -351,10 +311,7 @@ function fromLegacy(raw: LegacyV1, autoAccelerateDefault: boolean): SaveData {
     carMastery: maps.carMastery,
     career: emptyCareer(),
     challenges: {},
-    settings: cleanSettings(raw, {
-      ...defaultSave.settings,
-      autoAccelerate: autoAccelerateDefault,
-    }),
+    settings: cleanSettings(raw, { ...defaultSave.settings, autoAccelerate: autoAccelerateDefault }),
     championship: null,
   };
   if (typeof raw.bestLap === "number" || typeof raw.bestTime === "number") {
@@ -385,8 +342,7 @@ export function normalizeSave(
   const data = parsed as Partial<SaveData>;
   const vehicleIds = VEHICLES.map((car) => car.id);
   const trackIds = TRACKS.map((track) => track.id);
-  const recordsIn =
-    data.trackRecords && typeof data.trackRecords === "object" ? data.trackRecords : {};
+  const recordsIn = data.trackRecords && typeof data.trackRecords === "object" ? data.trackRecords : {};
   const trackRecords: Record<string, TrackRecord> = {};
   for (const id of trackIds) {
     if (id in recordsIn) trackRecords[id] = cleanRecord(recordsIn[id as keyof typeof recordsIn]);
@@ -399,10 +355,7 @@ export function normalizeSave(
     selectedVehicle: cleanId(data.selectedVehicle, vehicleIds, "vector"),
     selectedTrack: cleanId(data.selectedTrack, trackIds, "apex"),
     trackRecords,
-    settings: cleanSettings(data.settings, {
-      ...defaultSave.settings,
-      autoAccelerate: autoAccelerateDefault,
-    }),
+    settings: cleanSettings(data.settings, { ...defaultSave.settings, autoAccelerate: autoAccelerateDefault }),
     championship: cleanCup(data.championship),
     trackMastery: maps.trackMastery,
     carMastery: maps.carMastery,
@@ -415,8 +368,7 @@ export function loadSave(): SaveData {
   const autoAccelerateDefault = detectAutoAccelerateDefault();
   try {
     const current = localStorage.getItem(KEY);
-    if (current)
-      return normalizeSave(JSON.parse(current) as Partial<SaveData>, autoAccelerateDefault);
+    if (current) return normalizeSave(JSON.parse(current) as Partial<SaveData>, autoAccelerateDefault);
     const legacy = localStorage.getItem(LEGACY_KEY);
     if (legacy) {
       const migrated = normalizeSave(JSON.parse(legacy) as LegacyV1, autoAccelerateDefault);
@@ -472,11 +424,7 @@ export function commitFinish(
   if (newRace) next.bestRace = raceTime;
   for (let index = 0; index < next.bestSectors.length; index++) {
     const time = sectorTimes[index];
-    if (
-      typeof time === "number" &&
-      time > 0 &&
-      (next.bestSectors[index] === 0 || time < next.bestSectors[index]!)
-    ) {
+    if (typeof time === "number" && time > 0 && (next.bestSectors[index] === 0 || time < next.bestSectors[index]!)) {
       next.bestSectors[index] = time;
     }
   }
