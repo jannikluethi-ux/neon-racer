@@ -39,6 +39,7 @@ import { createShowroom, type Showroom } from "./showroom";
 import { createCompareScene, type CompareHandle } from "./compare-scene";
 import { themeFor } from "./track-def";
 import { chasePose, nextDriveBlend } from "./chase-camera";
+import { renderPixelRatio } from "./render-pixel-ratio";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -239,7 +240,7 @@ function mountGame(
 
   const applyQuality = () => {
     const q = useGame.getState().quality;
-    const cap = q === "low" ? 0.75 : q === "high" ? 1.5 : 1.1;
+    const pixelRatio = renderPixelRatio(q, window.devicePixelRatio);
     // Shadows are the single biggest cost per frame: off on Low, a 1024 map
     // on Medium, 2048 on High. Cars are the only casters, so the map is small
     // and always in motion around the player.
@@ -270,11 +271,11 @@ function mountGame(
         cam.updateProjectionMatrix();
       }
     }
-    renderer.setPixelRatio(Math.min(cap, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(pixelRatio);
     const w = canvas.clientWidth || window.innerWidth || 1;
     const h = canvas.clientHeight || window.innerHeight || 1;
     renderer.setSize(w, h, false);
-    composer.setPixelRatio(Math.min(cap, window.devicePixelRatio || 1));
+    composer.setPixelRatio(pixelRatio);
     composer.setSize(w, h);
     camera.aspect = w / Math.max(1, h);
     camera.updateProjectionMatrix();
